@@ -97,8 +97,112 @@ function toast(msg, type = 'ok', ms = 4500) {
   setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; setTimeout(() => el.remove(), 300); }, ms);
 }
 const errMsg = (e) => (e && e.message ? e.message : String(e)).replace(/^Exception:\s*/, '');
-function openModal(id) { $(id).classList.remove('hidden'); document.body.style.overflow = 'hidden'; }
-function closeModal(id) { $(id).classList.add('hidden'); if (!document.querySelector('.modal-bg:not(.hidden):not(#loading)')) document.body.style.overflow = ''; }
+function openModal(id) {
+  const el = $(id);
+  if (el.dataset.view) return showView(el.dataset.view);   // Kurikulum, Mata Pelajaran, Template = halaman di menu samping
+  el.classList.remove('hidden'); document.body.style.overflow = 'hidden';
+}
+function closeModal(id) {
+  const el = $(id);
+  if (el.dataset.view) return showView('students');
+  el.classList.add('hidden'); if (!document.querySelector('.modal-bg:not(.hidden):not(#loading)')) document.body.style.overflow = '';
+}
+
+/* ---- Navigasi menu samping --------------------------------------------------- */
+const VIEWS = {
+  students: { title: 'Data Siswa', group: 'Transkrip', hash: 'siswa' },
+  generate: { title: 'Generate Transkrip', group: 'Transkrip', hash: 'generate' },
+  history: { title: 'Riwayat Transkrip', group: 'Transkrip', hash: 'riwayat' },
+  upload: { title: 'Unggah Nilai & File', group: 'Data', hash: 'unggah' },
+  kurikulum: { title: 'Database Kurikulum', group: 'Pengaturan', hash: 'kurikulum' },
+  subjects: { title: 'Mata Pelajaran', group: 'Pengaturan', hash: 'mapel' },
+  templates: { title: 'Template Dokumen', group: 'Pengaturan', hash: 'template' }
+};
+const viewOfHash = (h) => Object.keys(VIEWS).find((k) => VIEWS[k].hash === String(h || '').replace(/^#/, '')) || '';
+
+/** Tampilkan satu halaman (tanpa memuat data). */
+function showView(view) {
+  if (!VIEWS[view]) view = 'students';
+  state.view = view;
+  if (view === 'students' || view === 'history') state.tab = view;
+  document.querySelectorAll('[data-view]').forEach((el) => el.classList.toggle('hidden', el.dataset.view !== view));
+  document.querySelectorAll('#sideNav [data-nav]').forEach((a) => {
+    const on = a.dataset.nav === view;
+    a.classList.toggle('active', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+  $('pageTitle').textContent = VIEWS[view].title;
+  $('pageGroup').textContent = VIEWS[view].group;
+  document.title = VIEWS[view].title + ' · Generator Transkrip';
+  try { history.replaceState(null, '', '#' + VIEWS[view].hash); } catch (e) { /* iframe Apps Script */ }
+  sideToggle(false);
+  window.scrollTo(0, 0);
+}
+
+/** Pindah halaman dari menu: tampilkan dan muat datanya bila perlu. */
+function navigate(view) {
+  showView(view);
+  if (state.view === 'kurikulum' && !(state.kur && state.kur.dirty)) openKurikulum(state.kur && state.kur.nama);
+  else if (state.view === 'subjects') renderSubjects();
+  else if (state.view === 'templates') loadTemplates();
+  else if (state.view === 'students') renderStudents();
+  else if (state.view === 'history') renderHistory();
+  else if (state.view === 'generate') renderSelected();
+}
+
+function sideToggle(open) {
+  $('sidebar').classList.toggle('-translate-x-full', !open);
+  $('sideBackdrop').classList.toggle('hidden', !open);
+  document.body.classList.toggle('side-open', !!open && window.innerWidth < 1024);
+}
+
+function bindNavigation() {
+  // tautan "#…" (menu & teks) diproses di sini — di Apps Script, <base target="_top"> akan membuka halaman baru
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[href^="#"]');
+    if (!a) return;
+    const v = a.dataset.nav || viewOfHash(a.getAttribute('href'));
+    e.preventDefault();
+    if (v) navigate(v);
+  });
+  $('btnSideOpen').addEventListener('click', () => sideToggle(true));
+  $('btnSideClose').addEventListener('click', () => sideToggle(false));
+  $('sideBackdrop').addEventListener('click', () => sideToggle(false));
+  window.addEventListener('hashchange', () => { const v = viewOfHash(location.hash); if (v && v !== state.view) navigate(v); });
+  // file diseret ke mana saja → halaman Unggah
+  document.addEventListener('dragover', (e) => { if (e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files')) e.preventDefault(); });
+  document.addEventListener('drop', (e) => {
+    if (e.target.closest && e.target.closest('#dropzone')) return;
+    const f = e.dataTransfer && e.dataTransfer.files[0];
+    if (!f) return;
+    e.preventDefault();
+    showView('upload');
+    handleFile(f);
+  });
+  // tanda di menu bila ada hasil unggahan yang belum disimpan
+  new MutationObserver(() => $('navUploadDot').classList.toggle('hidden', $('parseResult').classList.contains('hidden')))
+    .observe($('parseResult'), { attributes: true, attributeFilter: ['class'] });
+  $('btnSelGo').addEventListener('click', () => navigate('generate'));
+  $('btnSelClear').addEventListener('click', () => { state.selected.clear(); renderStudents(); });
+  $('selList').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-unsel]');
+    if (b) { state.selected.delete(b.dataset.unsel); renderStudents(); }
+  });
+  $('btnRefreshHistory').addEventListener('click', refreshAll);
+  showView(viewOfHash(location.hash) || 'students');
+}
+
+/** Daftar siswa terpilih di halaman Generate. */
+function renderSelected() {
+  const box = $('selList');
+  if (!box) return;
+  const sel = [...state.selected].map((n) => state.students.find((s) => s.NIS === n) || { NIS: n, Nama_Siswa: n });
+  box.innerHTML = sel.length
+    ? sel.map((s) => `<div class="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-100">
+        <div class="min-w-0 flex-1"><div class="font-semibold text-slate-800 truncate">${esc(s.Nama_Siswa)}</div><div class="text-[11px] text-slate-500">NIS ${esc(s.NIS)}</div></div>
+        <button class="text-slate-400 hover:text-red-600 px-1" data-unsel="${esc(s.NIS)}" type="button" title="Hapus dari pilihan">✕</button></div>`).join('')
+    : `<div class="text-xs text-slate-500 text-center py-4">Belum ada siswa dipilih.<br><a href="#siswa" class="text-brand-700 font-semibold underline">Pilih di Data Siswa</a> atau gunakan tombol ⚡ di tiap baris.</div>`;
+}
 function confirmBox(title, text, yesLabel = 'Ya, lanjutkan') {
   return new Promise((resolve) => {
     $('confirmTitle').textContent = title; $('confirmText').textContent = text; $('confirmYes').textContent = yesLabel;
@@ -1153,6 +1257,7 @@ const DocxParser = (function () {
  * ------------------------------------------------------------------------- */
 document.addEventListener('DOMContentLoaded', () => {
   bindEvents();
+  bindNavigation();
   bindLogin();
   renderStudentForm();
   if (API.token) loadApp(); else showLogin();
@@ -1238,9 +1343,13 @@ function renderStatus(s) {
   };
   const kur = state.kurikulum.length
     ? `<span class="chip chip-ok">✓ Kurikulum ${esc(state.kurikulum.map((k) => k.nama).join(', '))} · ${state.jurusan.length} jurusan</span>`
-    : `<span class="chip chip-warn" title="Unggah file Struktur Kurikulum (.xls) di langkah 1">• Struktur kurikulum belum diunggah</span>`;
+    : `<span class="chip chip-warn" title="Unggah file Struktur Kurikulum (.xls) di menu Unggah Nilai & File">• Struktur kurikulum belum diunggah</span>`;
   $('statusBar').innerHTML = s.templates.map(chip).join('') +
     `<span class="chip ${s.outputFolder.ok ? 'chip-ok' : 'chip-err'}">${s.outputFolder.ok ? '✓' : '✗'} Folder output</span>` + kur;
+  const bad = s.templates.filter((t) => !t.ok && !t.optional).length + (s.outputFolder.ok ? 0 : 1);
+  const warn = s.templates.filter((t) => !t.ok && t.optional).length + (state.kurikulum.length ? 0 : 1);
+  $('statusSummary').textContent = bad ? `${bad} masalah perlu diperbaiki` : warn ? `Siap · ${warn} catatan` : 'Sistem siap';
+  $('statusDot').className = 'w-2 h-2 rounded-full ' + (bad ? 'bg-red-400' : warn ? 'bg-amber-300' : 'bg-emerald-400');
   state.lastStatus = s;
 }
 
@@ -1269,9 +1378,8 @@ function bindEvents() {
   document.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener('change', syncFormatBox));
   syncFormatBox();
 
-  $('tabStudents').addEventListener('click', () => switchTab('students'));
-  $('tabHistory').addEventListener('click', () => switchTab('history'));
-  $('search').addEventListener('input', () => { renderStudents(); renderHistory(); });
+  $('search').addEventListener('input', renderStudents);
+  $('searchHistory').addEventListener('input', renderHistory);
   $('chkAll').addEventListener('change', (e) => {
     visibleStudents().forEach((s) => (e.target.checked ? state.selected.add(s.NIS) : state.selected.delete(s.NIS)));
     renderStudents();
@@ -1286,8 +1394,6 @@ function bindEvents() {
   $('historyRows').addEventListener('click', onHistoryAction);
   $('btnRefresh').addEventListener('click', refreshAll);
   $('btnAddStudent').addEventListener('click', () => openStudentForm());
-  $('btnSubjects').addEventListener('click', () => { renderSubjects(); openModal('modalSubjects'); });
-  $('btnTemplates').addEventListener('click', () => { openModal('modalTemplates'); loadTemplates(); });
   bindKurikulum();
   $('templateRows').addEventListener('click', onTemplateAction);
   $('templateRows').addEventListener('change', onTemplateFile);
@@ -1297,7 +1403,10 @@ function bindEvents() {
 
   document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeModal(b.dataset.close)));
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') ['modalPreview', 'modalStudent', 'modalSubjects', 'modalEditor'].forEach((id) => { if (!$(id).classList.contains('hidden')) closeModal(id); });
+    if (e.key === 'Escape') {
+      ['modalPreview', 'modalStudent', 'modalEditor'].forEach((id) => { if (!$(id).classList.contains('hidden')) closeModal(id); });
+      sideToggle(false);
+    }
   });
   $('formStudent').addEventListener('submit', saveStudentForm);
   $('btnPreviewExcel').addEventListener('click', () => {
@@ -1316,14 +1425,7 @@ function bindEvents() {
 
 function syncFormatBox() { $('formatBox').classList.toggle('hidden', getMode() === 'TRI'); }
 
-function switchTab(tab) {
-  state.tab = tab;
-  $('tabStudents').classList.toggle('active', tab === 'students');
-  $('tabHistory').classList.toggle('active', tab === 'history');
-  $('panelStudents').classList.toggle('hidden', tab !== 'students');
-  $('panelHistory').classList.toggle('hidden', tab !== 'history');
-  renderStudents(); renderHistory();
-}
+function switchTab(tab) { navigate(tab); }
 
 async function refreshAll() {
   try {
@@ -1786,7 +1888,6 @@ function kurRow(el) { const tr = el.closest('tr[data-id]'); return tr ? state.ku
 function kurMark() { state.kur.dirty = true; $('kurDirty').textContent = 'Ada perubahan yang belum disimpan.'; }
 
 function bindKurikulum() {
-  $('btnKurikulum').addEventListener('click', () => openKurikulum());
   $('kurTabs').addEventListener('click', (e) => { const b = e.target.closest('[data-kelas]'); if (b) { state.kur.tab = b.dataset.kelas; renderKur(); } });
   $('kurPilih').addEventListener('change', (e) => openKurikulum(e.target.value));
   $('kurReload').addEventListener('click', () => openKurikulum(state.kur && state.kur.nama));
@@ -2023,7 +2124,7 @@ function visibleStudents() {
 function renderStudents() {
   const list = visibleStudents();
   const tb = $('studentRows');
-  if (!state.students.length) tb.innerHTML = `<tr><td colspan="6" class="text-center py-12 text-slate-400">Belum ada data. Unggah file Excel/DOCX di langkah 1.</td></tr>`;
+  if (!state.students.length) tb.innerHTML = `<tr><td colspan="6" class="text-center py-12 text-slate-400">Belum ada data. Unggah file Excel/DOCX di menu <a href="#unggah" class="text-brand-700 font-semibold underline">Unggah Nilai &amp; File</a>.</td></tr>`;
   else if (!list.length) tb.innerHTML = `<tr><td colspan="6" class="text-center py-10 text-slate-400">Tidak ada yang cocok dengan pencarian.</td></tr>`;
   else tb.innerHTML = list.map((s) => {
     const sel = state.selected.has(s.NIS);
@@ -2048,7 +2149,14 @@ function renderStudents() {
   $('chkAll').checked = !!(list.length && list.every((s) => state.selected.has(s.NIS)));
   $('selCount').textContent = state.selected.size;
   $('btnGenerate').disabled = !state.selected.size || state.busy;
-  $('tableStats').textContent = state.tab === 'students' ? `${list.length} dari ${state.students.length} siswa` : `${visibleHistory().length} transkrip`;
+  $('tableStats').textContent = list.length === state.students.length ? `${list.length} siswa` : `${list.length} dari ${state.students.length} siswa`;
+  const n = state.selected.size;
+  $('navCountStudents').textContent = state.students.length;
+  $('navCountSel').textContent = n;
+  $('navCountSel').classList.toggle('hidden', !n);
+  $('selBarCount').textContent = n;
+  $('selBar').classList.toggle('hidden', !n);
+  renderSelected();
 }
 
 async function onStudentAction(e) {
@@ -2060,7 +2168,7 @@ async function onStudentAction(e) {
   if (act === 'generate') return generateMany([nis], getMode(), getFormat(), getJurusan());
   if (act === 'edit') return openEditor(nis, getMode(), getFormat(), getJurusan());
   if (act === 'delete') {
-    const ok = await confirmBox('Hapus siswa?', `${st ? st.Nama_Siswa : nis} beserta seluruh nilainya akan dihapus dari Google Sheets.\nTranskrip yang sudah dibuat tetap ada di tab Riwayat.`, 'Hapus');
+    const ok = await confirmBox('Hapus siswa?', `${st ? st.Nama_Siswa : nis} beserta seluruh nilainya akan dihapus dari Google Sheets.\nTranskrip yang sudah dibuat tetap ada di Riwayat Transkrip.`, 'Hapus');
     if (!ok) return;
     try {
       const res = await withLoading('Menghapus…', () => call('apiDeleteStudent', nis));
@@ -2073,8 +2181,8 @@ async function onStudentAction(e) {
  * 7. RIWAYAT TRANSKRIP (nama yang sudah dibuat transkripnya)
  * ------------------------------------------------------------------------- */
 function visibleHistory() {
-  const q = query();
-  return q ? state.transcripts.filter((t) => [t.Nama_Siswa, t.NIS, t.Nomor_Transkrip].join(' ').toLowerCase().includes(q)) : state.transcripts;
+  const qh = $('searchHistory').value.trim().toLowerCase();
+  return qh ? state.transcripts.filter((t) => [t.Nama_Siswa, t.NIS, t.Nomor_Transkrip].join(' ').toLowerCase().includes(qh)) : state.transcripts;
 }
 
 function renderHistory() {
@@ -2100,7 +2208,7 @@ function renderHistory() {
           <button class="btn btn-danger btn-sm" data-hact="delete" data-id="${esc(t.ID)}" title="Hapus entri & file">✕</button>
         </td>
       </tr>`).join('');
-  if (state.tab === 'history') $('tableStats').textContent = `${list.length} transkrip`;
+  $('historyStats').textContent = list.length === state.transcripts.length ? `${list.length} transkrip` : `${list.length} dari ${state.transcripts.length} transkrip`;
 }
 
 function upsertTranscript(entry) {
@@ -2214,6 +2322,8 @@ async function generateMany(nisList, mode, format, jurusan) {
   jurusan = jurusan || '';
   nisList = nisList.filter(Boolean);
   if (!nisList.length || state.busy) return;
+  if (state.view !== 'generate') showView('generate');
+  if ($('genEmpty')) $('genEmpty').remove();
   state.busy = true; renderStudents();
   const total = nisList.length;
   const bar = $('genProgressBar');
