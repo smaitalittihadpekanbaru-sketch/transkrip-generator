@@ -82,172 +82,370 @@
     .toast { animation: toastIn .2s ease-out; }
     @keyframes toastIn { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
     .grade-grid input { min-width: 0; }
+    /* ---- sidebar & tata letak ---- */
+    .sidebar { background: linear-gradient(180deg, #0F3F22 0%, #0A2B17 100%); }
+    .nav-h { padding: 0 12px 6px; font-size: 10.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: rgba(255,255,255,.45); }
+    .nav-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; font-size: 13.5px; font-weight: 600; color: rgba(255,255,255,.78); transition: background .15s, color .15s; }
+    .nav-item:hover { background: rgba(255,255,255,.08); color: #fff; }
+    .nav-item.active { background: #fff; color: #0F3F22; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+    .nav-item .icon { opacity: .9; }
+    .nav-badge { margin-left: auto; min-width: 22px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; text-align: center; background: rgba(255,255,255,.12); color: rgba(255,255,255,.85); }
+    .nav-item.active .nav-badge { background: #E7EFE9; color: #14532D; }
+    .nav-badge-hot { background: #F5B740; color: #3B2A05; }
+    .nav-item.active .nav-badge-hot { background: #F5B740; color: #3B2A05; }
+    #statusBox[open] .chev { transform: rotate(180deg); }
+    #statusBox summary::-webkit-details-marker { display: none; }
+    #statusBar .chip { white-space: normal; line-height: 1.3; border-radius: 8px; }
+    .topbar { background: rgba(255,255,255,.88); backdrop-filter: blur(8px); border-bottom: 1px solid #E3E8E4; }
+    .view-desc { font-size: 12.5px; color: #64748B; margin: -4px 0 14px; max-width: 900px; }
+    .view { animation: viewIn .18s ease-out; }
+    @keyframes viewIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+    .fmt-h { font-weight: 700; color: #0F3F22; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 3px; }
+    .fmt-list { list-style: disc; padding-left: 16px; }
+    .fmt-list li { margin: 2px 0; }
+    body.side-open { overflow: hidden; }
+    .input.pl-9 { padding-left: 2.25rem; }
   </style>
 </head>
 
 <body class="font-sans text-slate-800 antialiased">
 
-  <!-- ============================ HEADER ============================ -->
-  <header class="bg-brand-700 text-white">
-    <div class="max-w-[1440px] mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center gap-4">
-      <div class="w-11 h-11 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center">
+  <!-- ============================ SIDEBAR ============================ -->
+  <div id="sideBackdrop" class="hidden fixed inset-0 z-30 bg-black/40 lg:hidden"></div>
+  <aside id="sidebar" class="sidebar fixed inset-y-0 left-0 z-40 w-[264px] -translate-x-full lg:translate-x-0 transition-transform duration-200 flex flex-col text-white" aria-label="Menu utama">
+    <div class="px-5 pt-5 pb-4 flex items-center gap-3 border-b border-white/10">
+      <div class="w-10 h-10 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center flex-none">
         <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10 12 5 2 10l10 5 10-5Z"/><path d="M6 12v5c3 2 9 2 12 0v-5"/></svg>
       </div>
       <div class="min-w-0">
-        <h1 class="text-lg sm:text-xl font-extrabold tracking-tight leading-tight">Generator Transkrip Nilai Akademik</h1>
-        <p class="text-brand-100/90 text-xs sm:text-sm"><span id="schoolName">Memuat…</span> · 3 Bahasa · GPA · Nilai Rapor</p>
+        <div class="font-extrabold leading-tight tracking-tight">Generator Transkrip</div>
+        <div id="schoolName" class="text-[11px] text-brand-100/80 truncate">Memuat…</div>
       </div>
-      <div class="ml-auto flex flex-wrap items-center gap-2 text-xs">
-        <a id="linkSheet" href="#" target="_blank" rel="noopener" class="hidden px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 font-semibold">Buka Database</a>
-        <a id="linkFolder" href="#" target="_blank" rel="noopener" class="hidden px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 font-semibold">Folder Output</a>
-        <span id="userEmail" class="px-3 py-1.5 rounded-lg bg-black/15 font-medium"></span>
-        <button id="btnLogout" type="button" class="hidden px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 font-semibold">Keluar</button>
+      <button id="btnSideClose" class="ml-auto lg:hidden p-1.5 rounded-lg hover:bg-white/10" type="button" aria-label="Tutup menu">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <nav id="sideNav" class="flex-1 scroll-y px-3 py-4 space-y-5">
+      <div>
+        <div class="nav-h">Transkrip</div>
+        <a href="#siswa" class="nav-item" data-nav="students">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>Data Siswa</span><span id="navCountStudents" class="nav-badge">0</span>
+        </a>
+        <a href="#generate" class="nav-item" data-nav="generate">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+          <span>Generate Transkrip</span><span id="navCountSel" class="nav-badge nav-badge-hot hidden">0</span>
+        </a>
+        <a href="#riwayat" class="nav-item" data-nav="history">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>
+          <span>Riwayat Transkrip</span><span id="histCount" class="nav-badge">0</span>
+        </a>
       </div>
-    </div>
-    <div class="bg-brand-800/60">
-      <div id="statusBar" class="max-w-[1440px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap gap-2 text-xs"></div>
-    </div>
-  </header>
+      <div>
+        <div class="nav-h">Data</div>
+        <a href="#unggah" class="nav-item" data-nav="upload">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 15V3m0 0-4 4m4-4 4 4"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+          <span>Unggah Nilai &amp; File</span><span id="navUploadDot" class="nav-badge nav-badge-hot hidden">1</span>
+        </a>
+      </div>
+      <div>
+        <div class="nav-h">Pengaturan</div>
+        <a href="#kurikulum" class="nav-item" data-nav="kurikulum">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5v14z"/><path d="M8 7h8M8 11h6"/></svg>
+          <span>Database Kurikulum</span>
+        </a>
+        <a href="#mapel" class="nav-item" data-nav="subjects">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          <span>Mata Pelajaran</span>
+        </a>
+        <a href="#template" class="nav-item" data-nav="templates">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>
+          <span>Template Dokumen</span>
+        </a>
+      </div>
+      <div>
+        <div class="nav-h">Tautan</div>
+        <a id="linkSheet" href="#" target="_blank" rel="noopener" class="nav-item hidden">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></svg>
+          <span>Buka Database</span><span class="ml-auto text-white/50 text-xs">↗</span>
+        </a>
+        <a id="linkFolder" href="#" target="_blank" rel="noopener" class="nav-item hidden">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span>Folder Output</span><span class="ml-auto text-white/50 text-xs">↗</span>
+        </a>
+      </div>
+    </nav>
 
-  <main class="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 xl:grid-cols-[380px_minmax(0,1fr)] gap-6">
+    <div class="px-3 pb-3 pt-2 border-t border-white/10 space-y-2">
+      <details id="statusBox" class="rounded-xl bg-white/5 border border-white/10">
+        <summary class="px-3 py-2 cursor-pointer text-xs font-semibold flex items-center gap-2 select-none">
+          <span id="statusDot" class="w-2 h-2 rounded-full bg-white/40"></span>
+          <span id="statusSummary">Memeriksa status…</span>
+          <svg class="icon ml-auto opacity-60 chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+        </summary>
+        <div id="statusBar" class="px-2 pb-2 flex flex-col gap-1 text-xs max-h-48 scroll-y"></div>
+      </details>
+      <div class="px-2 text-[10.5px] text-white/45" id="appVersion"></div>
+    </div>
+  </aside>
 
-    <!-- ============ Kolom kiri ============ -->
-    <div class="space-y-6">
-      <!-- 1. Upload -->
-      <section class="card">
-        <div class="card-h"><span class="step">1</span><h2>Unggah Nilai / Struktur Kurikulum</h2></div>
-        <div class="p-4 space-y-3">
-          <label id="dropzone" class="dropzone flex flex-col items-center justify-center text-center gap-2 px-4 py-6 cursor-pointer">
-            <svg class="w-9 h-9 text-brand-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 18v-6m0 0-2.5 2.5M12 12l2.5 2.5"/></svg>
-            <span class="text-sm font-semibold text-brand-800">Tarik file ke sini atau klik untuk memilih</span>
-            <span class="text-xs text-slate-500 leading-relaxed">Excel: <b>Leger Angkatan</b> · Ekspor Transkrip (.xls/.xlsx) · Kalkulator Transkrip · Format Massal · <b>Struktur Kurikulum</b><br>DOCX: Transkrip 3 Bahasa · Academic Transcript (GPA) · Transkrip Nilai (Rapor) · <b>Rapor semester</b> (susunan mapel) · <b>Template</b></span>
-            <input id="fileInput" type="file" accept=".xlsx,.xls,.xlsm,.docx" class="hidden">
-          </label>
-          <div class="flex items-center justify-between gap-2 text-xs">
-            <span class="text-slate-500">Banyak siswa sekaligus?</span>
-            <button id="btnTemplateMassal" class="btn btn-ghost btn-sm" type="button">
-              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg>
-              Unduh Format Massal
-            </button>
-          </div>
-          <div id="parseResult" class="hidden border border-brand-200 rounded-xl overflow-hidden">
-            <div class="bg-brand-50 px-3 py-2 flex items-center gap-2">
-              <span id="parseBadge" class="chip chip-ok"></span>
-              <span id="parseFile" class="text-xs text-slate-600 truncate"></span>
+  <!-- ============================ KONTEN ============================ -->
+  <div class="lg:pl-[264px] min-h-screen flex flex-col">
+    <header class="topbar sticky top-0 z-20">
+      <div class="px-4 sm:px-6 h-16 flex items-center gap-3">
+        <button id="btnSideOpen" class="lg:hidden p-2 -ml-2 rounded-lg hover:bg-slate-100 text-brand-800" type="button" aria-label="Buka menu">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <div class="min-w-0">
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-brand-500" id="pageGroup">Transkrip</div>
+          <h1 id="pageTitle" class="text-lg font-extrabold text-brand-900 leading-tight truncate">Data Siswa</h1>
+        </div>
+        <div class="ml-auto flex items-center gap-2 text-xs">
+          <span id="userEmail" class="hidden sm:inline-flex px-3 py-1.5 rounded-lg bg-slate-100 text-slate-600 font-medium"></span>
+          <button id="btnLogout" type="button" class="hidden btn btn-ghost btn-sm">Keluar</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 w-full max-w-[1400px] mx-auto px-4 sm:px-6 py-6">
+
+      <!-- ======================= VIEW: DATA SISWA ======================= -->
+      <section data-view="students" class="view">
+        <p class="view-desc">Daftar siswa dan semester yang sudah punya nilai. Centang siswa lalu klik <b>Generate</b>, atau pakai tombol di tiap baris.</p>
+        <div class="card min-w-0">
+          <div class="card-h flex-wrap">
+            <div class="relative flex-1 min-w-[220px]">
+              <svg class="icon absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="search" class="input pl-9" placeholder="Cari nama, NIS, atau NISN…">
             </div>
-            <div id="parseSummary" class="px-3 py-2 text-xs space-y-1 max-h-56 scroll-y"></div>
-            <div id="parseWarnings" class="hidden px-3 py-2 text-xs bg-amber-50 text-amber-800 max-h-32 scroll-y border-t border-amber-100"></div>
-            <div class="px-3 py-2.5 border-t border-brand-100 flex gap-2 justify-end">
-              <button id="btnCancelImport" class="btn btn-ghost btn-sm" type="button">Batal</button>
-              <button id="btnSaveImport" class="btn btn-primary btn-sm" type="button">Simpan ke Google Sheets</button>
+            <div id="tableStats" class="text-xs text-slate-500"></div>
+            <div class="flex gap-2 ml-auto">
+              <button id="btnAddStudent" class="btn btn-ghost btn-sm" type="button">+ Siswa</button>
+              <button id="btnRefresh" class="btn btn-ghost btn-sm" type="button" title="Muat ulang data dari Google Sheets">⟳ Muat ulang</button>
+            </div>
+          </div>
+          <div id="panelStudents" class="p-2 sm:p-4">
+            <div class="border border-slate-200 rounded-xl overflow-auto max-h-[calc(100vh-260px)] min-h-[300px]">
+              <table class="data">
+                <thead>
+                  <tr>
+                    <th class="w-9"><input id="chkAll" type="checkbox" class="accent-brand-700 w-4 h-4" aria-label="Pilih semua"></th>
+                    <th>Siswa</th>
+                    <th>Semester <span class="normal-case font-medium text-slate-500">(<span class="text-brand-700">GPA</span>/<span class="text-blue-600">Rapor</span>)</span></th>
+                    <th class="text-center">IPK</th>
+                    <th class="hidden lg:table-cell">Transkrip dibuat</th>
+                    <th class="text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="studentRows"><tr><td colspan="6" class="text-center py-10 text-slate-400">Memuat data…</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <!-- bilah aksi saat ada siswa dipilih -->
+        <div id="selBar" class="hidden sticky bottom-4 mt-4 z-10">
+          <div class="mx-auto max-w-2xl rounded-2xl bg-brand-800 text-white shadow-xl px-4 py-3 flex flex-wrap items-center gap-3">
+            <span class="text-sm"><b id="selBarCount">0</b> siswa dipilih</span>
+            <button id="btnSelClear" class="text-xs underline text-white/70 hover:text-white" type="button">Batal pilih</button>
+            <button id="btnSelGo" class="ml-auto btn bg-white text-brand-800 hover:bg-brand-50" type="button">Lanjut ke Generate →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ======================= VIEW: GENERATE ======================= -->
+      <section data-view="generate" class="view hidden">
+        <p class="view-desc">Pilih bahasa, format, dan struktur mapel, lalu generate untuk siswa yang dicentang di <a href="#siswa" class="text-brand-700 font-semibold underline">Data Siswa</a>.</p>
+        <div class="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] gap-6 items-start">
+          <div class="card">
+            <div class="card-h"><span class="step">1</span><h2>Bahasa &amp; Format</h2></div>
+            <div class="p-5 space-y-5">
+              <div>
+                <span class="label">Bahasa</span>
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+                  <label class="opt relative"><input type="radio" name="mode" value="TRI" checked><div class="box"><div class="font-bold text-sm text-brand-800">3 Bahasa</div><div class="text-[11px] text-slate-500">ID · EN · <span class="ar">عربي</span></div></div></label>
+                  <label class="opt relative"><input type="radio" name="mode" value="ID"><div class="box"><div class="font-bold text-sm text-brand-800">Indonesia</div><div class="text-[11px] text-slate-500">1 bahasa</div></div></label>
+                  <label class="opt relative"><input type="radio" name="mode" value="EN"><div class="box"><div class="font-bold text-sm text-brand-800">English</div><div class="text-[11px] text-slate-500">1 bahasa</div></div></label>
+                  <label class="opt relative"><input type="radio" name="mode" value="AR"><div class="box text-right" dir="rtl"><div class="font-bold text-base text-brand-800 ar">العربية</div><div class="text-[11px] text-slate-500" dir="ltr">1 bahasa · RTL</div></div></label>
+                </div>
+              </div>
+              <div id="formatBox" class="hidden">
+                <span class="label">Format transkrip (1 bahasa)</span>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label class="opt relative"><input type="radio" name="format" value="GPA" checked><div class="box"><div class="font-bold text-sm text-brand-800">Dengan GPA</div><div class="text-[11px] text-slate-500">Nilai, predikat, bobot, SKS, IPS &amp; IPK</div></div></label>
+                  <label class="opt relative"><input type="radio" name="format" value="RAPOR"><div class="box"><div class="font-bold text-sm text-brand-800">Nilai Rapor</div><div class="text-[11px] text-slate-500">Kelas X–XII, semester 1–6 &amp; rata-rata</div></div></label>
+                </div>
+              </div>
+              <div>
+                <label class="label" for="jurusanSel">Struktur mapel (jurusan)</label>
+                <select id="jurusanSel" class="input"><option value="">Sesuai jurusan masing-masing siswa</option><option value="NONE">Tanpa struktur kurikulum (semua mapel yang ada nilainya)</option></select>
+                <p class="text-[11px] text-slate-500 mt-1">Daftar, urutan &amp; kelompok mapel mengikuti Database Kurikulum. Mapel BK tidak pernah dicetak.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-6 xl:sticky xl:top-20">
+            <div class="card">
+              <div class="card-h"><span class="step">2</span><h2>Siswa Terpilih</h2><span class="ml-auto chip chip-ok"><b id="selCount">0</b>&nbsp;siswa</span></div>
+              <div class="p-4 space-y-3">
+                <div id="selList" class="max-h-56 scroll-y space-y-1 text-sm"></div>
+                <button id="btnGenerate" class="btn btn-primary w-full py-3 text-sm" type="button" disabled>
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                  Generate Transkrip
+                </button>
+                <p class="text-[11px] text-slate-500">Hasil: Google Docs (bisa diedit) + PDF + DOCX, plus unduhan Excel; otomatis tercatat di Riwayat Transkrip.</p>
+                <div id="genProgress" class="hidden">
+                  <div class="flex justify-between text-xs font-semibold text-brand-800 mb-1"><span id="genProgressText">Memproses…</span><span id="genProgressPct">0%</span></div>
+                  <div class="h-2 bg-brand-100 rounded-full overflow-hidden"><div id="genProgressBar" class="h-full bg-brand-700 transition-all" style="width:0%"></div></div>
+                </div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-h"><span class="step">3</span><h2>Hasil</h2></div>
+              <div class="p-4"><div id="genResults" class="space-y-2"><p id="genEmpty" class="text-xs text-slate-400 text-center py-4">Belum ada hasil pada sesi ini.</p></div></div>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- 3. Bahasa, format, generate -->
-      <section class="card">
-        <div class="card-h"><span class="step">3</span><h2>Bahasa, Format &amp; Generate</h2></div>
-        <div class="p-4 space-y-4">
-          <div>
-            <span class="label">Bahasa</span>
-            <div class="grid grid-cols-2 gap-2">
-              <label class="opt relative"><input type="radio" name="mode" value="TRI" checked><div class="box"><div class="font-bold text-sm text-brand-800">3 Bahasa</div><div class="text-[11px] text-slate-500">ID · EN · <span class="ar">عربي</span></div></div></label>
-              <label class="opt relative"><input type="radio" name="mode" value="ID"><div class="box"><div class="font-bold text-sm text-brand-800">Indonesia</div><div class="text-[11px] text-slate-500">1 bahasa</div></div></label>
-              <label class="opt relative"><input type="radio" name="mode" value="EN"><div class="box"><div class="font-bold text-sm text-brand-800">English</div><div class="text-[11px] text-slate-500">1 bahasa</div></div></label>
-              <label class="opt relative"><input type="radio" name="mode" value="AR"><div class="box text-right" dir="rtl"><div class="font-bold text-base text-brand-800 ar">العربية</div><div class="text-[11px] text-slate-500" dir="ltr">1 bahasa · RTL</div></div></label>
+      <!-- ======================= VIEW: RIWAYAT ======================= -->
+      <section data-view="history" class="view hidden">
+        <p class="view-desc"><b>Edit di Docs</b>: ubah langsung tampilan/teks, lalu klik <b>⟳ PDF/DOCX</b>. <b>Edit data</b>: ubah identitas &amp; nilai lalu generate ulang (perubahan manual di Docs akan diganti).</p>
+        <div class="card min-w-0">
+          <div class="card-h flex-wrap">
+            <div class="relative flex-1 min-w-[220px]">
+              <svg class="icon absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="searchHistory" class="input pl-9" placeholder="Cari nama, NIS, atau nomor transkrip…">
+            </div>
+            <div id="historyStats" class="text-xs text-slate-500"></div>
+            <button id="btnRefreshHistory" class="btn btn-ghost btn-sm ml-auto" type="button">⟳ Muat ulang</button>
+          </div>
+          <div id="panelHistory" class="p-2 sm:p-4">
+            <div class="border border-slate-200 rounded-xl overflow-auto max-h-[calc(100vh-260px)] min-h-[300px]">
+              <table class="data">
+                <thead><tr><th>Siswa</th><th>Format</th><th class="hidden md:table-cell">Nomor</th><th class="hidden lg:table-cell">Diperbarui</th><th class="text-right">Aksi</th></tr></thead>
+                <tbody id="historyRows"></tbody>
+              </table>
             </div>
           </div>
-          <div id="formatBox" class="hidden">
-            <span class="label">Format transkrip (1 bahasa)</span>
-            <div class="grid grid-cols-2 gap-2">
-              <label class="opt relative"><input type="radio" name="format" value="GPA" checked><div class="box"><div class="font-bold text-sm text-brand-800">Dengan GPA</div><div class="text-[11px] text-slate-500">Nilai, predikat, bobot, SKS, IPS &amp; IPK</div></div></label>
-              <label class="opt relative"><input type="radio" name="format" value="RAPOR"><div class="box"><div class="font-bold text-sm text-brand-800">Nilai Rapor</div><div class="text-[11px] text-slate-500">Kelas X–XII, semester 1–6 &amp; rata-rata</div></div></label>
-            </div>
-          </div>
-          <div>
-            <label class="label" for="jurusanSel">Struktur mapel (jurusan)</label>
-            <select id="jurusanSel" class="input"><option value="">Sesuai jurusan masing-masing siswa</option><option value="NONE">Tanpa struktur kurikulum (semua mapel yang ada nilainya)</option></select>
-            <p class="text-[11px] text-slate-500 mt-1">Daftar, urutan &amp; kelompok mapel mengikuti struktur kurikulum jurusan. Mapel BK tidak pernah dicetak.</p>
-          </div>
-          <div class="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2.5 text-xs text-slate-600 flex items-center gap-2">
-            <svg class="icon text-brand-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-            <span><b id="selCount">0</b> siswa dipilih di tabel</span>
-          </div>
-          <button id="btnGenerate" class="btn btn-primary w-full py-3 text-sm" type="button" disabled>
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-            Generate Transkrip
-          </button>
-          <p class="text-[11px] text-slate-500 -mt-2">Hasil: Google Docs (bisa diedit) + PDF + DOCX, plus unduhan Excel; otomatis tercatat di tab Riwayat.</p>
-          <div id="genProgress" class="hidden">
-            <div class="flex justify-between text-xs font-semibold text-brand-800 mb-1"><span id="genProgressText">Memproses…</span><span id="genProgressPct">0%</span></div>
-            <div class="h-2 bg-brand-100 rounded-full overflow-hidden"><div id="genProgressBar" class="h-full bg-brand-700 transition-all" style="width:0%"></div></div>
-          </div>
-          <div id="genResults" class="space-y-2"></div>
         </div>
       </section>
-    </div>
 
-    <!-- ============ Kolom kanan ============ -->
-    <section class="card min-w-0 flex flex-col">
-      <div class="card-h flex-wrap !py-0 !pt-2">
-        <span class="step">2</span>
-        <nav class="flex" role="tablist">
-          <button id="tabStudents" class="tab active" type="button" role="tab">Data Siswa</button>
-          <button id="tabHistory" class="tab" type="button" role="tab">Riwayat Transkrip <span id="histCount" class="chip chip-ok ml-1">0</span></button>
-        </nav>
-        <div class="ml-auto flex flex-wrap gap-2 pb-2">
-          <button id="btnKurikulum" class="btn btn-ghost btn-sm" type="button">Kurikulum</button>
-          <button id="btnTemplates" class="btn btn-ghost btn-sm" type="button">Template</button>
-          <button id="btnSubjects" class="btn btn-ghost btn-sm" type="button">Mata Pelajaran</button>
-          <button id="btnAddStudent" class="btn btn-ghost btn-sm" type="button">+ Siswa</button>
-          <button id="btnRefresh" class="btn btn-ghost btn-sm" type="button">Muat ulang</button>
+      <!-- ======================= VIEW: UNGGAH ======================= -->
+      <section data-view="upload" class="view hidden">
+        <p class="view-desc">Unggah nilai (leger angkatan, ekspor transkrip, kalkulator, format massal, DOCX transkrip/rapor), struktur kurikulum, atau template. Periksa pratinjau, lalu simpan ke Google Sheets.</p>
+        <div class="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start">
+          <div class="card">
+            <div class="card-h"><h2>Pilih File</h2>
+              <button id="btnTemplateMassal" class="btn btn-ghost btn-sm ml-auto" type="button">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg>
+                Unduh Format Massal
+              </button>
+            </div>
+            <div class="p-5 space-y-4">
+              <label id="dropzone" class="dropzone flex flex-col items-center justify-center text-center gap-2 px-4 py-10 cursor-pointer">
+                <svg class="w-10 h-10 text-brand-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 18v-6m0 0-2.5 2.5M12 12l2.5 2.5"/></svg>
+                <span class="text-sm font-semibold text-brand-800">Tarik file ke sini atau klik untuk memilih</span>
+                <span class="text-xs text-slate-500">.xlsx · .xls · .xlsm · .docx</span>
+                <input id="fileInput" type="file" accept=".xlsx,.xls,.xlsm,.docx" class="hidden">
+              </label>
+              <div id="parseResult" class="hidden border border-brand-200 rounded-xl overflow-hidden">
+                <div class="bg-brand-50 px-4 py-2.5 flex items-center gap-2">
+                  <span id="parseBadge" class="chip chip-ok"></span>
+                  <span id="parseFile" class="text-xs text-slate-600 truncate"></span>
+                </div>
+                <div id="parseSummary" class="px-4 py-3 text-xs space-y-1 max-h-[55vh] scroll-y"></div>
+                <div id="parseWarnings" class="hidden px-4 py-3 text-xs bg-amber-50 text-amber-800 max-h-52 scroll-y border-t border-amber-100"></div>
+                <div class="px-4 py-3 border-t border-brand-100 flex gap-2 justify-end bg-white">
+                  <button id="btnCancelImport" class="btn btn-ghost btn-sm" type="button">Batal</button>
+                  <button id="btnSaveImport" class="btn btn-primary btn-sm" type="button">Simpan ke Google Sheets</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h2>Format yang Dikenali</h2></div>
+            <div class="p-4 text-xs text-slate-600 space-y-3 leading-relaxed">
+              <div><div class="fmt-h">Excel — nilai</div>
+                <ul class="fmt-list">
+                  <li><b>Leger Angkatan</b> — sheet "XI 1 S1": NO · NIS · NISN · NAMA · PAI · PKN …</li>
+                  <li><b>Ekspor Transkrip</b> (.xls/.xlsx) — Student · Semester I … · Subject name · Credits</li>
+                  <li><b>Kalkulator Transkrip</b> — sheet SEM 1-2 … + REKAP</li>
+                  <li><b>Format Massal</b> — sheet SISWA + NILAI</li>
+                </ul></div>
+              <div><div class="fmt-h">Excel — pengaturan</div>
+                <ul class="fmt-list"><li><b>Struktur Kurikulum</b> — sheet KELAS X / XI / XII</li></ul></div>
+              <div><div class="fmt-h">DOCX</div>
+                <ul class="fmt-list">
+                  <li>Transkrip 3 Bahasa · Academic Transcript (GPA) · Transkrip Nilai (Rapor)</li>
+                  <li><b>Rapor semester</b> — menyusun urutan mapel</li>
+                  <li><b>Template</b> dokumen</li>
+                </ul></div>
+              <p class="text-[11px] text-slate-500">Impor ulang file yang sama aman: data diganti, tidak digandakan.</p>
+            </div>
+          </div>
         </div>
-      </div>
-      <div class="px-4 pt-3 pb-2 flex flex-wrap gap-3 items-center">
-        <div class="relative flex-1 min-w-[200px]">
-          <svg class="icon absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-          <input id="search" class="input pl-9" placeholder="Cari nama, NIS, atau NISN…">
-        </div>
-        <div id="tableStats" class="text-xs text-slate-500"></div>
-      </div>
+      </section>
 
-      <!-- Panel: Data siswa -->
-      <div id="panelStudents" class="px-4 pb-4 flex-1 min-h-0">
-        <div class="border border-slate-200 rounded-xl overflow-auto max-h-[72vh]">
-          <table class="data">
-            <thead>
-              <tr>
-                <th class="w-9"><input id="chkAll" type="checkbox" class="accent-brand-700 w-4 h-4" aria-label="Pilih semua"></th>
-                <th>Siswa</th>
-                <th>Semester <span class="normal-case font-medium text-slate-500">(<span class="text-brand-700">GPA</span>/<span class="text-blue-600">Rapor</span>)</span></th>
-                <th class="text-center">IPK</th>
-                <th class="hidden lg:table-cell">Transkrip dibuat</th>
-                <th class="text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody id="studentRows"><tr><td colspan="6" class="text-center py-10 text-slate-400">Memuat data…</td></tr></tbody>
-          </table>
+      <!-- ======================= VIEW: KURIKULUM ======================= -->
+      <section id="modalKurikulum" data-view="kurikulum" class="view hidden">
+        <p class="view-desc">Urutan, kelompok, nama, JP, dan SKS di sini dipakai semua format transkrip (3 Bahasa, GPA, Rapor).</p>
+        <div class="card min-w-0">
+          <div class="card-h flex-wrap">
+            <label class="label !mb-0" for="kurPilih">Kurikulum</label>
+            <select id="kurPilih" class="input input-sm" style="width:auto;max-width:220px"></select>
+            <span id="kurAktif" class="chip chip-ok"></span>
+          </div>
+          <div class="px-5 pt-3 flex flex-wrap items-center gap-2 border-b border-slate-100">
+            <nav id="kurTabs" class="flex gap-1" role="tablist">
+              <button class="tab active" data-kelas="X" type="button">Kelas X</button>
+              <button class="tab" data-kelas="XI" type="button">Kelas XI</button>
+              <button class="tab" data-kelas="XII" type="button">Kelas XII</button>
+            </nav>
+            <span id="kurTotal" class="ml-auto pb-2 text-sm text-slate-600"></span>
+          </div>
+          <div id="kurBody" class="p-4 overflow-x-auto text-sm"></div>
+          <div class="sticky bottom-0 bg-white/95 backdrop-blur rounded-b-[14px] px-5 py-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
+            <span id="kurDirty" class="text-xs text-amber-700"></span>
+            <span class="text-[11px] text-slate-500">Nomor diurutkan ulang otomatis saat disimpan (Umum → Peminatan → Kekhasan). Kode kosong = dicocokkan dari nama mapel.</span>
+            <button id="kurReload" class="ml-auto btn btn-ghost btn-sm" type="button">Batalkan perubahan</button>
+            <button id="kurSave" class="btn btn-primary btn-sm" type="button">Simpan Kurikulum</button>
+          </div>
         </div>
-      </div>
+      </section>
 
-      <!-- Panel: Riwayat -->
-      <div id="panelHistory" class="hidden px-4 pb-4 flex-1 min-h-0">
-        <div class="border border-slate-200 rounded-xl overflow-auto max-h-[72vh]">
-          <table class="data">
-            <thead><tr><th>Siswa</th><th>Format</th><th class="hidden md:table-cell">Nomor</th><th class="hidden lg:table-cell">Diperbarui</th><th class="text-right">Aksi</th></tr></thead>
-            <tbody id="historyRows"></tbody>
-          </table>
+      <!-- ======================= VIEW: MATA PELAJARAN ======================= -->
+      <section id="modalSubjects" data-view="subjects" class="view hidden">
+        <p class="view-desc">Nama EN/AR dipakai untuk transkrip English/Arab · "EN (GPA)" opsional bila nama di transkrip GPA berbeda · Alias dipisah "|".</p>
+        <div class="card min-w-0">
+          <div class="p-4 overflow-x-auto">
+            <table class="data">
+              <thead><tr><th class="w-24">Kode</th><th>Nama (ID)</th><th>Name (EN)</th><th class="w-28">EN (GPA)</th><th class="text-right">الاسم (AR)</th><th class="w-32">Kelompok</th><th>Alias</th><th class="w-24">Setara</th><th class="w-20">Cetak</th><th class="w-14">Urut</th><th class="w-28"></th></tr></thead>
+              <tbody id="subjectRows"></tbody>
+            </table>
+          </div>
         </div>
-        <p class="text-[11px] text-slate-500 mt-2">
-          <b>Edit di Docs</b>: ubah langsung tampilan/teks, lalu klik <b>Perbarui PDF/DOCX</b>.
-          <b>Edit data</b>: ubah identitas &amp; nilai lalu generate ulang (perubahan manual di Docs akan diganti).
-        </p>
-      </div>
-    </section>
-  </main>
+      </section>
 
-  <footer class="max-w-[1440px] mx-auto px-6 pb-8 text-xs text-slate-400"><span id="appVersion"></span></footer>
+      <!-- ======================= VIEW: TEMPLATE ======================= -->
+      <section id="modalTemplates" data-view="templates" class="view hidden">
+        <p class="view-desc">Unduh DOCX → ubah tampilan di Word (biarkan token &lt;&lt;…&gt;&gt; dan [[…]]) → unggah lagi. Langsung dipakai untuk generate berikutnya.</p>
+        <div class="card min-w-0">
+          <div class="p-4 overflow-x-auto">
+            <table class="data">
+              <thead><tr><th>Template</th><th class="w-44">Status</th><th class="w-[340px]">Aksi</th></tr></thead>
+              <tbody id="templateRows"></tbody>
+            </table>
+            <div class="mt-4 text-xs text-slate-500 leading-relaxed">
+              <b>Aturan token:</b> <code>&lt;&lt;Nama_Siswa&gt;&gt;</code> diganti nilai; baris tabel yang berisi <code>[[RAPOR.MAPEL]]</code>, <code>[[S1.MAPEL]]</code> atau <code>[[P1.MAPEL]]</code> diulang per mapel;
+              <code>[[RAPOR@GRUP.NAMA]]</code> = baris judul kelompok; <code>[[RAPOR.NO]]</code> = nomor urut. Token tabel wajib ada — template yang tidak lolos uji ditolak dan template lama tetap dipakai.
+              File template bisa juga diunggah lewat menu <a href="#unggah" class="text-brand-700 font-semibold underline">Unggah Nilai &amp; File</a>.
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
 
   <!-- ============================ MODAL: PRATINJAU ============================ -->
   <div id="modalPreview" class="hidden fixed inset-0 z-40 modal-bg flex items-start justify-center p-2 sm:p-6">
@@ -306,73 +504,6 @@
         <button class="btn btn-ghost" data-close="modalEditor" type="button">Batal</button>
         <button id="btnEditorSave" class="btn btn-ghost" type="button">Simpan saja</button>
         <button id="btnEditorSaveGen" class="btn btn-primary" type="button">Simpan &amp; Generate Ulang</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============================ MODAL: MATA PELAJARAN ============================ -->
-  <div id="modalSubjects" class="hidden fixed inset-0 z-40 modal-bg flex items-start justify-center p-3 sm:p-6">
-    <div class="bg-white rounded-2xl w-full max-w-[1250px] shadow-2xl max-h-[92vh] flex flex-col">
-      <div class="px-5 py-3 border-b flex flex-wrap items-center gap-3">
-        <h3 class="font-bold text-brand-800">Mata Pelajaran</h3>
-        <span class="text-xs text-slate-500">Nama EN/AR dipakai untuk transkrip English/Arab · "EN (GPA)" opsional bila nama di transkrip GPA berbeda · Alias dipisah "|"</span>
-        <button class="ml-auto btn btn-ghost btn-sm" data-close="modalSubjects" type="button">Tutup</button>
-      </div>
-      <div class="p-4 scroll-y">
-        <table class="data">
-          <thead><tr><th class="w-24">Kode</th><th>Nama (ID)</th><th>Name (EN)</th><th class="w-28">EN (GPA)</th><th class="text-right">الاسم (AR)</th><th class="w-32">Kelompok</th><th>Alias</th><th class="w-24">Setara</th><th class="w-20">Cetak</th><th class="w-14">Urut</th><th class="w-28"></th></tr></thead>
-          <tbody id="subjectRows"></tbody>
-        </table>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============================ MODAL: DATABASE KURIKULUM ============================ -->
-  <div id="modalKurikulum" class="hidden fixed inset-0 z-40 modal-bg flex items-start justify-center p-3 sm:p-6">
-    <div class="bg-white rounded-2xl w-full max-w-[1100px] shadow-2xl max-h-[94vh] flex flex-col">
-      <div class="px-5 py-3 border-b flex flex-wrap items-center gap-3">
-        <h3 class="font-bold text-brand-800">Database Kurikulum</h3>
-        <select id="kurPilih" class="input input-sm" style="width:auto;max-width:220px"></select>
-        <span id="kurAktif" class="chip chip-ok"></span>
-        <span class="text-xs text-slate-500">Urutan, kelompok, nama, dan JP di sini dipakai semua format transkrip (3 Bahasa, GPA, Rapor). JP = SKS.</span>
-        <button class="ml-auto btn btn-ghost btn-sm" data-close="modalKurikulum" type="button">Tutup</button>
-      </div>
-      <div class="px-5 pt-3 flex flex-wrap items-center gap-2 border-b">
-        <nav id="kurTabs" class="flex gap-1" role="tablist">
-          <button class="tab active" data-kelas="X" type="button">Kelas X</button>
-          <button class="tab" data-kelas="XI" type="button">Kelas XI</button>
-          <button class="tab" data-kelas="XII" type="button">Kelas XII</button>
-        </nav>
-        <span id="kurTotal" class="ml-auto pb-2 text-sm text-slate-600"></span>
-      </div>
-      <div id="kurBody" class="p-4 scroll-y text-sm"></div>
-      <div class="px-5 py-3 border-t flex flex-wrap items-center gap-2">
-        <span id="kurDirty" class="text-xs text-amber-700"></span>
-        <span class="text-[11px] text-slate-500">Nomor diurutkan ulang otomatis saat disimpan (Umum → Peminatan → Kekhasan). Kode kosong = dicocokkan dari nama mapel.</span>
-        <button id="kurReload" class="ml-auto btn btn-ghost btn-sm" type="button">Batalkan perubahan</button>
-        <button id="kurSave" class="btn btn-primary btn-sm" type="button">Simpan Kurikulum</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============================ MODAL: TEMPLATE ============================ -->
-  <div id="modalTemplates" class="hidden fixed inset-0 z-40 modal-bg flex items-start justify-center p-3 sm:p-6">
-    <div class="bg-white rounded-2xl w-full max-w-[980px] shadow-2xl max-h-[92vh] flex flex-col">
-      <div class="px-5 py-3 border-b flex flex-wrap items-center gap-3">
-        <h3 class="font-bold text-brand-800">Template Dokumen</h3>
-        <span class="text-xs text-slate-500">Unduh DOCX → ubah tampilan di Word (biarkan token &lt;&lt;…&gt;&gt; dan [[…]]) → unggah lagi. Langsung dipakai untuk generate berikutnya.</span>
-        <button class="ml-auto btn btn-ghost btn-sm" data-close="modalTemplates" type="button">Tutup</button>
-      </div>
-      <div class="p-4 scroll-y">
-        <table class="data">
-          <thead><tr><th>Template</th><th class="w-44">Status</th><th class="w-[340px]">Aksi</th></tr></thead>
-          <tbody id="templateRows"></tbody>
-        </table>
-        <div class="mt-3 text-xs text-slate-500 leading-relaxed">
-          <b>Aturan token:</b> <code>&lt;&lt;Nama_Siswa&gt;&gt;</code> diganti nilai; baris tabel yang berisi <code>[[RAPOR.MAPEL]]</code>, <code>[[S1.MAPEL]]</code> atau <code>[[P1.MAPEL]]</code> diulang per mapel;
-          <code>[[RAPOR@GRUP.NAMA]]</code> = baris judul kelompok; <code>[[RAPOR.NO]]</code> = nomor urut. Token tabel wajib ada — template yang tidak lolos uji ditolak dan template lama tetap dipakai.
-          File template bisa juga langsung diseret ke kotak unggah di langkah 1.
-        </div>
       </div>
     </div>
   </div>
