@@ -34,16 +34,7 @@ const comboLabel = (mode, format) => (format === 'TRI' ? '3 Bahasa' : `${MODE_LA
  * text/plain agar browser tidak mengirim preflight CORS (GAS tidak mendukung OPTIONS).
  * ------------------------------------------------------------------------- */
 const API = {
-  URL_KEY: 'transkrip_gas_url',
-  get url() {
-    let u = '';
-    try { u = localStorage.getItem(this.URL_KEY) || ''; } catch (e) { u = this._url || ''; }
-    return String(u || (window.APP_CONFIG && window.APP_CONFIG.GAS_URL) || '').trim();
-  },
-  setUrl(u) {
-    this._url = u;
-    try { if (u) localStorage.setItem(this.URL_KEY, u); else localStorage.removeItem(this.URL_KEY); } catch (e) { /* memori saja */ }
-  },
+  url: String((window.APP_CONFIG && window.APP_CONFIG.GAS_URL) || '').trim(),
   KEY: 'transkrip_kode_akses',
   get token() {
     try { return localStorage.getItem(this.KEY) || sessionStorage.getItem(this.KEY) || ''; } catch (e) { return this._mem || ''; }
@@ -72,7 +63,7 @@ async function rawCall(action, args, token) {
       body: JSON.stringify({ action, args, token })
     });
   } catch (e) {
-    throw new ApiError('Tidak dapat terhubung ke server Apps Script. Klik "Tes koneksi" di bawah: jika yang muncul bukan teks {"ok":true,…,"version":"2.2.0"}, berarti URL ini belum menjalankan Code.gs versi baru (Deploy → Manage deployments → Edit → Version: New version), atau aksesnya bukan "Siapa saja" (Anyone).', 'NETWORK');
+    throw new ApiError('Tidak dapat terhubung ke server Apps Script. Periksa koneksi internet dan pastikan Web App di-deploy dengan akses "Siapa saja" (Anyone).', 'NETWORK');
   }
   const text = await res.text();
   let out;
@@ -363,36 +354,66 @@ const ExcelParser = (function () {
     return { source: 'KURIKULUM', kurikulum: { nama: y ? y[1] + '/' + y[2] : '', entries }, students: [], grades: [], warnings, summary: [] };
   }
 
-  /* ---- FORMAT D — "Ekspor Transkrip" (.xls berisi tabel HTML) ------------------
+  /* ---- FORMAT D — "Ekspor Transkrip" (.xls tabel HTML, atau .xlsx satu sheet per semester) -----
    * Baris identitas Field | Value (Student, Class, Stream, Grade 10/11/12, Cumulative GPA …),
-   * lalu blok "Semester I — 2024/2025 — …" + header Group | Subject name | Report | Grade |
-   * Grade point | Credits | Score, ditutup TOTAL / SEMESTER GPA. NIS tidak ada di file. */
+   * lalu blok "Semester I — 2024/2025 — …" (boleh diselingi 1–3 baris, mis. "Administrator · …")
+   * + header Group | Subject name | Report | Grade | Grade point | Credits | Score, ditutup TOTAL /
+   * SEMESTER GPA. Sheet GRADE SCALE (bila ada) dipakai untuk memeriksa huruf & bobot. NIS tidak ada di file. */
   const SEM_TITLE = /^semester\s+(VI|IV|V|I{1,3}|[1-6])\b(.*)$/i;
   const numOf = (v) => { const t = norm(v).replace(',', '.'); return t !== '' && !isNaN(Number(t)) ? Number(t) : null; };
   const filledOf = (row) => (row || []).map(norm).filter(Boolean);
   const isSubjectKey = (k) => /^(subjectname|subject|subjects|matapelajaran|mapel|namamapel)$/.test(k);
   const isCreditKey = (k) => /^(credits?|sks)$/.test(k);
+  const r2 = (x) => Math.round((Number(x) + 1e-9) * 100) / 100;
+  const yearOf = (t) => { const y = /(\d{4})\s*\/\s*(\d{4})/.exec(String(t || '')); return y ? y[1] + '/' + y[2] : ''; };
+  const tpOf = (y) => y + '/' + (y + 1);
 
+  /** Blok semester: [{title, head}] — header dicari ≤4 baris di bawah judul. */
   function eksporBlocks(rows) {
     const out = [];
     for (let r = 0; r < rows.length - 1; r++) {
       const f = filledOf(rows[r]);
       if (f.length !== 1 || !SEM_TITLE.test(f[0])) continue;
-      const head = (rows[r + 1] || []).map(keyOf);
-      if (head.some(isSubjectKey) && head.some(isCreditKey)) out.push(r);
+      for (let h = r + 1; h <= Math.min(r + 4, rows.length - 1); h++) {
+        const head = (rows[h] || []).map(keyOf);
+        if (head.some(isSubjectKey) && head.some(isCreditKey)) { out.push({ title: r, head: h }); break; }
+        if (filledOf(rows[h]).length > 1) break;   // baris berisi data lain → bukan blok
+      }
     }
     return out;
   }
   const isEkspor = (rows) => eksporBlocks(rows).length > 0;
+
+  /** Skala di file (sheet GRADE SCALE): [{min, predikat, bobot}] urut menurun. */
+  function eksporScale(rows) {
+    for (let r = 0; r < rows.length; r++) {
+      const f = filledOf(rows[r]);
+      if (!(f.length === 1 && /^(grade\s*scale|skala(\s*nilai)?)$/i.test(f[0]))) continue;
+      const out = [];
+      let started = false;
+      for (let i = r + 1; i < rows.length; i++) {
+        const row = rows[i] || [];
+        const k = row.map(keyOf);
+        if (k.some((x) => /^(minimummark|min|minimum|nilaimin)/.test(x))) { started = true; continue; }
+        if (!started) continue;
+        const min = numOf(row[0]), pred = norm(row[1]), bobot = numOf(row[2]);
+        if (min === null || !pred || bobot === null) break;
+        out.push({ min, predikat: pred, bobot });
+      }
+      return out.sort((a, b) => b.min - a.min);
+    }
+    return [];
+  }
 
   function parseEkspor(rows) {
     const warnings = [];
     const info = {};
     const student = { NIS: '' };
     const years = {};
-    // ---- identitas (sebelum blok semester pertama)
     const blocks = eksporBlocks(rows);
-    for (let r = 0; r < blocks[0]; r++) {
+    const scale = eksporScale(rows);
+    // ---- identitas (sebelum blok semester pertama)
+    for (let r = 0; r < blocks[0].title; r++) {
       const f = filledOf(rows[r]);
       if (f.length === 1) {
         const m = /^(academic\s+transcript|transkrip(\s+nilai|\s+akademik)?)\s*[—–-]\s*(.+)$/i.exec(f[0]);
@@ -414,7 +435,7 @@ const ExcelParser = (function () {
       else if (/^(stream|jurusan|peminatan|program)/.test(k)) info.stream = v;
       else if (/^(grade|kelas)(10|11|12|x|xi|xii)$/.test(k)) {
         const g = { x: 10, xi: 11, xii: 12 }[k.replace(/^(grade|kelas)/, '')] || Number(k.replace(/^(grade|kelas)/, ''));
-        const y = /(\d{4})\s*\/\s*(\d{4})/.exec(v); if (y) years[g] = y[1] + '/' + y[2];
+        const y = yearOf(v); if (y) years[g] = y;
       }
       else if (/^(cumulativegpa|gpa|ipk)$/.test(k)) info.ipk = numOf(v);
       else if (/^(totalcredits|totalsks|jumlahsks)$/.test(k)) info.sks = numOf(v);
@@ -425,54 +446,330 @@ const ExcelParser = (function () {
     if (!student.Nama_Siswa) throw new Error('Nama siswa tidak ditemukan (baris "Student").');
     student.Nama_Siswa = norm(student.Nama_Siswa).toUpperCase();
 
-    // ---- nilai per semester
+    // ---- tahun pelajaran Grade 10/11/12 harus berurutan
+    const gy = [10, 11, 12].filter((g) => years[g]);
+    const Y = (g) => Number(years[g].slice(0, 4));
+    if (years[10] && years[11] && years[12]) {
+      const ok1011 = Y(11) - Y(10) === 1, ok1112 = Y(12) - Y(11) === 1, ok1012 = Y(12) - Y(10) === 2;
+      let fix = null;
+      if (!ok1011 && ok1112) fix = { grade: 10, to: tpOf(Y(11) - 1) };
+      else if (ok1011 && !ok1112) fix = { grade: 12, to: tpOf(Y(11) + 1) };
+      else if (!ok1011 && !ok1112 && ok1012) fix = { grade: 11, to: tpOf(Y(10) + 1) };
+      if (fix) { fix.from = years[fix.grade]; fix.sems = fix.grade === 10 ? [1, 2] : fix.grade === 11 ? [3, 4] : [5, 6]; info.yearFix = fix; }
+    }
+    for (let i = 1; i < gy.length; i++) {
+      const a = Number(years[gy[i - 1]].slice(0, 4)), b = Number(years[gy[i]].slice(0, 4));
+      if (b - a !== gy[i] - gy[i - 1]) warnings.push(`Tahun pelajaran tidak berurutan: Grade ${gy[i - 1]} ${years[gy[i - 1]]} → Grade ${gy[i]} ${years[gy[i]]}. Periksa file (seharusnya Grade ${gy[i - 1]} = ${tpOf(b - (gy[i] - gy[i - 1]))}).`);
+    }
+
+    const gradeOf = (n) => scale.find((s) => n >= s.min) || null;
     const grades = [];
-    const semTahun = {};
-    blocks.forEach((r0) => {
-      const title = filledOf(rows[r0])[0];
+    const semTahun = {}, semStat = {};
+    const seen = {};
+    blocks.forEach((b) => {
+      const title = filledOf(rows[b.title])[0];
       const m = SEM_TITLE.exec(title);
       const sem = ROMAN[m[1].toUpperCase()] || Number(m[1]);
-      const y = /(\d{4})\s*\/\s*(\d{4})/.exec(title);
-      const tahun = y ? y[1] + '/' + y[2] : (years[sem <= 2 ? 10 : sem <= 4 ? 11 : 12] || '');
+      if (seen[sem]) { warnings.push(`Semester ${sem} muncul dua kali di file — blok kedua diabaikan.`); return; }
+      seen[sem] = true;
+      const tahun = yearOf(title) || years[sem <= 2 ? 10 : sem <= 4 ? 11 : 12] || '';
+      const gTahun = years[sem <= 2 ? 10 : sem <= 4 ? 11 : 12];
+      if (gTahun && yearOf(title) && gTahun !== yearOf(title)) warnings.push(`Semester ${sem}: tahun di judul ${yearOf(title)} berbeda dengan identitas (${gTahun}).`);
       semTahun[sem] = tahun;
-      const head = (rows[r0 + 1] || []).map(keyOf);
+      const head = (rows[b.head] || []).map(keyOf);
       const col = (re) => head.findIndex((k) => re.test(k));
       const cGroup = col(/^(group|kelompok|kelompokmapel)$/), cSubj = head.findIndex(isSubjectKey);
       const cNilai = col(/^(report|nilai|mark|marks|reportscore)/), cSks = head.findIndex(isCreditKey);
+      const cGrade = col(/^(grade|huruf|predikat)$/), cGp = col(/^(gradepoint|bobot|point)$/);
       const cScore = col(/^(score|mutu|qualitypoints?)$/);
       if (cNilai < 0) { warnings.push(`Semester ${sem}: kolom nilai (Report) tidak ditemukan.`); return; }
-      let urutan = 0, sksFile = null, sksSum = 0, mutuSum = 0;
-      for (let r = r0 + 2; r < rows.length; r++) {
+      let urutan = 0, sksFile = null, mutuFile = null, ipsFile = null, sksSum = 0, mutuSum = 0, junk = [];
+      for (let r = b.head + 1; r < rows.length; r++) {
         const row = rows[r] || [];
         const f = filledOf(row);
         if (!f.length || (f.length === 1 && (SEM_TITLE.test(f[0]) || /^grade\s*scale|^skala/i.test(f[0])))) break;
         const subj = norm(row[cSubj]);
-        if (/^(total|jumlah)\b/i.test(subj)) { sksFile = numOf(row[cSks]); continue; }
-        if (/^(semester\s*gpa|ips|indeks)/i.test(subj)) break;
+        if (/^(total|jumlah)\b/i.test(subj)) { sksFile = numOf(row[cSks]); mutuFile = cScore >= 0 ? numOf(row[cScore]) : null; continue; }
+        if (/^(semester\s*gpa|ips|indeks)/i.test(subj)) { ipsFile = numOf(row[cScore]) !== null ? numOf(row[cScore]) : numOf(f[f.length - 1]); break; }
         if (!subj) continue;
+        const group = cGroup >= 0 ? norm(row[cGroup]) : '';
+        const sks = numOf(row[cSks]);
+        // baris tambahan tanpa nama mapel (mis. "Additional | S1 … S5", tanpa SKS) bukan mapel
+        if (/^S\d{1,2}$/i.test(subj) && !(sks > 0)) { junk.push(subj); continue; }
         urutan++;
         const nilai = numOf(row[cNilai]);
         if (nilai === null) continue; // belum ada nilai (semester berjalan / mapel tanpa nilai)
-        const sks = numOf(row[cSks]);
-        const group = cGroup >= 0 ? norm(row[cGroup]) : '';
+        if (nilai < 0 || nilai > 100) { warnings.push(`Sem ${sem} · ${subj}: nilai ${nilai} di luar 0–100 — dilewati.`); continue; }
         const mapel = { raw: subj, id: '', en: subj, ar: '', kelompok: group };
-        // "Informatics (Coding/AI)" di luar kelompok umum = TIK (Koding/KA); di kelompok umum = Informatika
-        if (/^informati(cs|ka)\b/i.test(subj) && group && !/general|umum|wajib/i.test(group)) mapel.kode = 'TIK';
-        if (sks === null || sks <= 0) warnings.push(`Sem ${sem} · ${subj}: tanpa SKS (sesuai file, tidak dihitung ke IPS).`);
-        else { sksSum += sks; if (cScore >= 0) mutuSum += numOf(row[cScore]) || 0; }
+        // Informatika: "Informatics (Coding/AI)" = TIK (Koding/KA); "Informatics" di kelompok peminatan = Informatika (INF)
+        if (/^informati(cs|ka)\b/i.test(subj)) {
+          if (/coding|koding|\bai\b|artifi|kecerdasan/i.test(subj)) mapel.kode = 'TIK';
+          else if (/speciali|peminatan|pilihan|elective/i.test(group)) mapel.kode = 'INF';
+          else if (group && !/general|umum|wajib/i.test(group)) mapel.kode = 'TIK';
+        }
+        // pemeriksaan huruf & bobot terhadap skala di file
+        const gl = gradeOf(nilai);
+        if (gl && cGrade >= 0 && norm(row[cGrade]) && norm(row[cGrade]).toUpperCase() !== gl.predikat.toUpperCase()) warnings.push(`Sem ${sem} · ${subj}: nilai ${nilai} di file berhuruf ${norm(row[cGrade])}, menurut skala ${gl.predikat}.`);
+        const gp = cGp >= 0 ? numOf(row[cGp]) : null;
+        if (gl && gp !== null && Math.abs(gp - gl.bobot) > 0.005) warnings.push(`Sem ${sem} · ${subj}: bobot di file ${gp}, menurut skala ${gl.bobot}.`);
+        const sc = cScore >= 0 ? numOf(row[cScore]) : null;
+        if (sks > 0) {
+          sksSum += sks;
+          const bob = gl ? gl.bobot : gp;
+          if (bob !== null && bob !== undefined) {
+            mutuSum += bob * sks;
+            if (sc !== null && Math.abs(sc - r2(bob * sks)) > 0.011) warnings.push(`Sem ${sem} · ${subj}: score di file ${sc}, seharusnya ${r2(bob * sks)} (${bob} × ${sks}).`);
+          }
+        } else warnings.push(`Sem ${sem} · ${subj}: tanpa SKS (sesuai file, tidak dihitung ke IPS).`);
         grades.push({ NIS: student.NIS, Kategori: 'GPA', Semester: sem, Tahun_Pelajaran: tahun, Urutan: urutan, Nilai: nilai, SKS: sks !== null && sks > 0 ? sks : '', Mapel: mapel });
       }
+      if (junk.length) warnings.push(`Semester ${sem}: ${junk.length} baris tambahan tanpa SKS dilewati (${junk.join(', ')}).`);
+      const nGraded = grades.filter((g) => g.Semester === sem).length;
+      semStat[sem] = { sks: nGraded ? sksSum : 0, mutu: nGraded ? r2(mutuSum) : 0 };
+      if (!nGraded) return;
       if (sksFile !== null && sksFile !== sksSum) warnings.push(`Semester ${sem}: total SKS di file ${sksFile}, terbaca ${sksSum}.`);
+      if (mutuFile !== null && scale.length && Math.abs(mutuFile - r2(mutuSum)) > 0.011) warnings.push(`Semester ${sem}: total score di file ${mutuFile}, hasil hitung ${r2(mutuSum)}.`);
+      if (ipsFile !== null && scale.length && sksSum > 0 && Math.abs(ipsFile - r2(mutuSum / sksSum)) > 0.005) warnings.push(`Semester ${sem}: IPS di file ${ipsFile}, hasil hitung ${r2(mutuSum / sksSum)}.`);
     });
     if (!grades.length) throw new Error('Tidak ada nilai yang terbaca dari blok semester.');
 
     const ys = [10, 11, 12].map((g) => years[g]).filter(Boolean);
     const tAll = Object.keys(semTahun).sort().map((k) => semTahun[k]).filter(Boolean);
-    const first = ys[0] || tAll[0], last = years[12] || (first ? (Number(first.slice(0, 4)) + 2) + '/' + (Number(first.slice(0, 4)) + 3) : '');
+    const first = ys[0] || tAll[0], last = years[12] || (first ? tpOf(Number(first.slice(0, 4)) + 2) : '');
     if (first && last) student.Masa_Studi = first + ' – ' + last;
-    const sksTotal = grades.reduce((a, g) => a + (Number(g.SKS) || 0), 0);
+    const sksTotal = Object.keys(semStat).reduce((a, k) => a + semStat[k].sks, 0);
+    const mutuTotal = r2(Object.keys(semStat).reduce((a, k) => a + semStat[k].mutu, 0));
     if (info.sks != null && info.sks !== sksTotal) warnings.push(`Total SKS di file ${info.sks}, terbaca ${sksTotal}.`);
-    return { source: 'EKSPOR', students: [student], grades, warnings, info };
+    if (scale.length && info.mutu != null && Math.abs(info.mutu - mutuTotal) > 0.011) warnings.push(`Quality points di file ${info.mutu}, hasil hitung ${mutuTotal}.`);
+    if (scale.length && info.ipk != null && sksTotal > 0 && Math.abs(info.ipk - r2(mutuTotal / sksTotal)) > 0.005) warnings.push(`Cumulative GPA di file ${info.ipk}, hasil hitung ${r2(mutuTotal / sksTotal)}.`);
+    info.years = years;
+    info.entryYear = first ? Number(first.slice(0, 4)) : null;
+    info.check = { sks: sksTotal, mutu: mutuTotal, ipk: sksTotal ? r2(mutuTotal / sksTotal) : null, semesters: semStat };
+    return { source: 'EKSPOR', students: [student], grades, warnings, info, scale };
+  }
+
+  /** Terapkan usulan perbaikan tahun pelajaran (info.yearFix) ke nilai & masa studi. */
+  function applyYearFix(res) {
+    const f = res && res.info && res.info.yearFix;
+    if (!f) return res;
+    res.grades.forEach((g) => { if (f.sems.indexOf(Number(g.Semester)) >= 0 && (!g.Tahun_Pelajaran || g.Tahun_Pelajaran === f.from)) g.Tahun_Pelajaran = f.to; });
+    res.info.years[f.grade] = f.to;
+    const st = res.students[0];
+    const ys = [10, 11, 12].map((g) => res.info.years[g]).filter(Boolean);
+    if (st && ys.length) st.Masa_Studi = ys[0] + ' – ' + (res.info.years[12] || tpOf(Number(ys[0].slice(0, 4)) + 2));
+    res.info.entryYear = Number(String(res.info.years[10] || ys[0]).slice(0, 4)) || res.info.entryYear;
+    res.info.yearFixApplied = true;
+    return res;
+  }
+
+  /** Semua sheet digabung (dipisah baris kosong) — ekspor .xlsx menyimpan tiap semester di sheet sendiri. */
+  function eksporRows(wb) {
+    const all = [];
+    wb.SheetNames.forEach((n) => { const r = rowsOf(wb.Sheets[n]); if (all.length) all.push([]); r.forEach((x) => all.push(x)); });
+    return all;
+  }
+
+  /* ---- FORMAT E — "Leger Angkatan" (satu sheet per rombel × semester) ----------------------
+   * Judul "LEGER ANGKATAN — KELAS XI 1 — SEMESTER 1" (atau nama sheet "XI 1 S1"), baris nama
+   * mapel lengkap, lalu header NO | NIS | NISN | NAMA | PAI | PKN | BIN | … ; sel kosong = tidak
+   * mengambil mapel. Semester bersifat mutlak (S3 = Kelas XI). Tidak ada SKS & tahun pelajaran:
+   * SKS diambil dari database Kurikulum, tahun pelajaran dari tahun masuk angkatan (dapat diubah). */
+  const LEGER_CODE = {
+    PAI: 'PAI', PABP: 'PAI', PKN: 'PANC', PPKN: 'PANC', PANC: 'PANC', PP: 'PANC', BIN: 'BIND', BIND: 'BIND', BINDO: 'BIND',
+    MTK: 'MTK', MAT: 'MTK', BING: 'BING', BIG: 'BING', PJOK: 'PJOK', PJOKR: 'PJOK', SEJ: 'SEJ', SEJARAH: 'SEJ',
+    SENI: 'SBP', SBP: 'SBP', SBDP: 'SBP', SBD: 'SBP', FIS: 'FIS', KIM: 'KIM', BIO: 'BIO', SOS: 'SOS', SOSIO: 'SOS',
+    EKO: 'EKO', EKON: 'EKO', GEO: 'GEO', GEOG: 'GEO', MTL: 'MTKL', MTKL: 'MTKL', MTKTL: 'MTKL', BIL: 'BINGL', BINGL: 'BINGL',
+    BMR: 'BMR', SBMR: 'BMR', ARB: 'BAR', BAR: 'BAR', BARAB: 'BAR', AQ: 'QURAN', QURAN: 'QURAN', ALQURAN: 'QURAN',
+    TIK: 'TIK', KKA: 'TIK', INF: 'INF', INFOR: 'INF'
+  };
+  const KELAS_RE = /\b(XII|XI|X)\b(?:[\s.\-]*([0-9]{1,2}|[A-Z](?![A-Z])))?/;
+  const kelasOfSem = (s) => (s <= 2 ? 'X' : s <= 4 ? 'XI' : 'XII');
+  const KRANK = { X: 1, XI: 2, XII: 3 };
+
+  function legerHeaderRow(rows) {
+    for (let r = 0; r < Math.min(rows.length, 15); r++) {
+      const k = (rows[r] || []).map(keyOf);
+      const iNis = k.indexOf('nis'), iNama = k.findIndex((x) => /^(nama|namasiswa|namalengkap|namapesertadidik)$/.test(x));
+      if (iNis < 0 || iNama < 0) continue;
+      const codes = (rows[r] || []).slice(iNama + 1).map(norm).filter(Boolean);
+      const known = codes.filter((c) => LEGER_CODE[c.toUpperCase().replace(/[^A-Z]/g, '')]).length;
+      if (known >= 4) return r;
+    }
+    return -1;
+  }
+  function legerMeta(rows, hr, sheetName) {
+    const top = rows.slice(0, hr).map((r) => filledOf(r).join(' ')).filter(Boolean);
+    const text = top.join(' | ');
+    let sem = null, kelas = '', rombel = '';
+    const ms = /semester\s*([1-6]|VI|IV|V|I{1,3})\b/i.exec(text);
+    if (ms) sem = ROMAN[ms[1].toUpperCase()] || Number(ms[1]);
+    const sn = /\bS(?:em(?:ester)?)?[\s_]*([1-6])\b/i.exec(String(sheetName || ''));
+    if (!sem && sn) sem = Number(sn[1]);
+    const mk = /kelas\s+(XII|XI|X)\b[\s.\-]*([0-9]{1,2}|[A-Z](?![A-Z]))?/i.exec(text) || KELAS_RE.exec(String(sheetName || '').toUpperCase());
+    if (mk) { kelas = mk[1].toUpperCase(); rombel = (kelas + (mk[2] ? ' ' + mk[2].toUpperCase() : '')).trim(); }
+    const mkx = /\(\s*kelas\s+(XII|XI|X)\s*\)/i.exec(text);
+    return { sem, kelas, rombel, semKelas: mkx ? mkx[1].toUpperCase() : '', isLegerTitle: /\bleger|\bledger/i.test(text), title: top[0] || '' };
+  }
+  function isLeger(rows, name) {
+    const hr = legerHeaderRow(rows);
+    if (hr < 0) return false;
+    const m = legerMeta(rows, hr, name);
+    return !!m.sem && (m.isLegerTitle || !!m.kelas);
+  }
+
+  /** Tahun masuk dari prefiks NIS (2425… → 2024; 2526… → 2025), bila polanya cocok. */
+  function entryYearFromNis(nis) {
+    const m = /^(\d{2})(\d{2})\d{3,}$/.exec(String(nis || '').trim());
+    if (!m) return null;
+    const a = Number(m[1]), b = Number(m[2]);
+    return b === (a + 1) % 100 ? 2000 + a : null;
+  }
+
+  function parseLeger(wb) {
+    const warnings = [];
+    const students = {}, order = [];
+    const grades = [];
+    const sheets = [];
+    const gradeKey = {};
+    let skipped = 0;
+    wb.SheetNames.forEach((name) => {
+      const rows = rowsOf(wb.Sheets[name]);
+      if (!isLeger(rows, name)) { if (rows.some((r) => filledOf(r).length)) skipped++; return; }
+      const hr = legerHeaderRow(rows);
+      const meta = legerMeta(rows, hr, name);
+      const sem = meta.sem, label = meta.rombel || name;
+      if (meta.semKelas && meta.semKelas !== kelasOfSem(sem)) warnings.push(`${name}: judul menyebut "(kelas ${meta.semKelas})" padahal semester ${sem} = Kelas ${kelasOfSem(sem)}.`);
+      if (meta.kelas && KRANK[kelasOfSem(sem)] > KRANK[meta.kelas]) warnings.push(`${name}: semester ${sem} (Kelas ${kelasOfSem(sem)}) belum dilalui rombel ${label} — periksa sheet.`);
+      const head = (rows[hr] || []).map(norm);
+      const hk = head.map(keyOf);
+      const cNo = hk.findIndex((x) => /^(no|nomor|nourut)$/.test(x)), cNis = hk.indexOf('nis'), cNisn = hk.indexOf('nisn');
+      const cNama = hk.findIndex((x) => /^(nama|namasiswa|namalengkap|namapesertadidik)$/.test(x));
+      const fullRow = hr > 0 ? rows[hr - 1] || [] : [];
+      const cols = [];
+      head.forEach((h, c) => {
+        if (c <= Math.max(cNis, cNisn, cNama, cNo) || !h) return;
+        const code = h.toUpperCase().replace(/[^A-Z]/g, '');
+        const full = norm(fullRow[c]).replace(/\s*\((pilihan|peminatan|wajib)\)\s*$/i, '').trim();
+        let kode = LEGER_CODE[code] || '';
+        // TIK/INF: Kelas X = Koding & Kecerdasan Artifisial (TIK); Kelas XI–XII = Informatika peminatan (INF)
+        if (kode === 'TIK' || kode === 'INF') {
+          if (/koding|kecerdasan|artifisial/i.test(full) || sem <= 2) kode = 'TIK';
+          else kode = 'INF';
+        }
+        if (!kode && /^(jumlah|rata|ratarata|rerata|total|rank|ranking|peringkat|ket|keterangan)$/i.test(code)) return;
+        if (!kode) warnings.push(`${name}: kolom "${h}${full ? ' — ' + full : ''}" tidak dikenal — dicocokkan berdasarkan nama mapel.`);
+        cols.push({ c, code: h, kode, nama: full || h });
+      });
+      const stat = { sheet: name, rombel: label, kelas: meta.kelas, sem, students: 0, grades: 0, empty: [], cols: cols.map((x) => x.code) };
+      const sheetRows = [];
+      for (let r = hr + 1; r < rows.length; r++) {
+        const row = rows[r] || [];
+        const nis = norm(row[cNis]).replace(/\.0$/, ''), nama = norm(row[cNama]).toUpperCase();
+        if (!nis && !nama) continue;
+        if (!nis) {
+          if (!/^(jumlah|rata|rerata|total|nilai\s*(rata|tertinggi|terendah)|tertinggi|terendah|wali|kepala|mengetahui)/i.test(nama)) warnings.push(`${name}: baris ${r + 1} (${nama}) tanpa NIS — dilewati.`);
+          continue;
+        }
+        if (sheetRows.some((x) => x.nis === nis)) { warnings.push(`${name}: NIS ${nis} (${nama}) tercantum dua kali — baris kedua dilewati.`); continue; }
+        const nisn = cNisn >= 0 ? norm(row[cNisn]).replace(/\.0$/, '') : '';
+        const vals = [];
+        cols.forEach((col) => {
+          const raw = row[col.c];
+          const t = norm(raw);
+          if (t === '' || t === '-' || t === '—') return;
+          const v = numOf(raw);
+          if (v === null) { warnings.push(`${name} · ${nama} · ${col.code}: "${t}" bukan angka — dilewati.`); return; }
+          if (v < 0 || v > 100) { warnings.push(`${name} · ${nama} · ${col.code}: nilai ${v} di luar 0–100 — dilewati.`); return; }
+          vals.push({ col, v });
+        });
+        sheetRows.push({ nis, nisn, nama, vals });
+      }
+      // kolom yang diisi hampir semua siswa rombel ini = mapel wajib → nilai kosong patut diperiksa
+      const filled = sheetRows.filter((s) => s.vals.length);
+      const common = cols.filter((col) => filled.length >= 4 && filled.filter((s) => s.vals.some((x) => x.col === col)).length >= Math.ceil(filled.length * 0.9));
+      sheetRows.forEach((s) => {
+        const st = students[s.nis];
+        if (!st) { students[s.nis] = { NIS: s.nis, NISN: s.nisn, Nama_Siswa: s.nama, _level: meta.kelas || kelasOfSem(sem), _rombel: label }; order.push(s.nis); }
+        else {
+          if (s.nama && st.Nama_Siswa && s.nama !== st.Nama_Siswa) warnings.push(`NIS ${s.nis}: nama berbeda antar sheet ("${st.Nama_Siswa}" vs "${s.nama}" di ${name}).`);
+          if (s.nisn && !st.NISN) st.NISN = s.nisn;
+          if (meta.kelas && KRANK[meta.kelas] > KRANK[st._level]) { st._level = meta.kelas; st._rombel = label; }
+        }
+        stat.students++;
+        if (!s.vals.length) { stat.empty.push(s.nama); return; }
+        const miss = common.filter((col) => !s.vals.some((x) => x.col === col)).map((col) => col.code);
+        if (miss.length) warnings.push(`${name} · ${s.nama}: nilai kosong untuk ${miss.join(', ')} (diisi oleh siswa lain di rombel ini).`);
+        s.vals.forEach((x, i) => {
+          const gk = s.nis + '|' + sem + '|' + (x.col.kode || x.col.nama.toUpperCase());
+          if (gradeKey[gk]) {
+            if (gradeKey[gk].Nilai !== x.v) warnings.push(`${s.nama} · Sem ${sem} · ${x.col.code}: nilai ${gradeKey[gk].Nilai} (${gradeKey[gk]._sheet}) dan ${x.v} (${name}) — nilai pertama dipakai.`);
+            return;
+          }
+          const g = { NIS: s.nis, Kategori: 'GPA', Semester: sem, Tahun_Pelajaran: '', Urutan: i + 1, Nilai: x.v, SKS: '',
+            Mapel: Object.assign({ raw: x.col.nama, id: x.col.nama }, x.col.kode ? { kode: x.col.kode } : {}), _sheet: name };
+          gradeKey[gk] = g;
+          grades.push(g);
+          stat.grades++;
+        });
+      });
+      if (stat.empty.length) warnings.push(`${name}: ${stat.empty.length} siswa tanpa nilai sama sekali (${stat.empty.slice(0, 5).join(', ')}${stat.empty.length > 5 ? ', …' : ''}) — semester ini tidak disimpan untuk mereka.`);
+      sheets.push(stat);
+    });
+    // semester ganjil & genap di kelas yang sama seharusnya berisi mapel yang sama
+    const setOf = {};
+    grades.forEach((g) => { const k = g.NIS + '|' + g.Semester; (setOf[k] = setOf[k] || {})[g.Mapel.kode || g.Mapel.raw] = true; });
+    order.forEach((nis) => {
+      [[1, 2], [3, 4], [5, 6]].forEach(([a, b]) => {
+        const A = setOf[nis + '|' + a], B = setOf[nis + '|' + b];
+        if (!A || !B) return;
+        const onlyA = Object.keys(A).filter((k) => !B[k]), onlyB = Object.keys(B).filter((k) => !A[k]);
+        if (onlyA.length || onlyB.length) warnings.push(`${students[nis].Nama_Siswa} (${nis}): mapel semester ${a} dan ${b} tidak sama — ${onlyA.length ? 'hanya di sem ' + a + ': ' + onlyA.join(', ') : ''}${onlyA.length && onlyB.length ? '; ' : ''}${onlyB.length ? 'hanya di sem ' + b + ': ' + onlyB.join(', ') : ''}.`);
+      });
+    });
+    if (!sheets.length) throw new Error('Sheet leger tidak ditemukan (judul "LEGER … SEMESTER n" / nama sheet "XI 1 S1" dengan header NO | NIS | NISN | NAMA | kode mapel).');
+    if (skipped) warnings.push(`${skipped} sheet lain bukan format leger — diabaikan.`);
+
+    // ---- angkatan per tingkat (tahun masuk Kelas X dari prefiks NIS mayoritas)
+    const cohorts = {};
+    order.forEach((nis) => {
+      const s = students[nis];
+      const c = cohorts[s._level] = cohorts[s._level] || { level: s._level, count: 0, votes: {}, rombel: {} };
+      c.count++; c.rombel[s._rombel] = true;
+      const y = entryYearFromNis(nis);
+      if (y) c.votes[y] = (c.votes[y] || 0) + 1;
+    });
+    const now = new Date(), curStart = now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1;
+    const cohortList = Object.keys(cohorts).sort((a, b) => KRANK[b] - KRANK[a]).map((k) => {
+      const c = cohorts[k];
+      const best = Object.keys(c.votes).sort((a, b) => c.votes[b] - c.votes[a])[0];
+      const entry = best ? Number(best) : curStart - (KRANK[k] - 1);
+      const outliers = order.filter((n) => students[n]._level === k && entryYearFromNis(n) && entryYearFromNis(n) !== entry)
+        .map((n) => `${students[n].Nama_Siswa} (${n})`);
+      if (outliers.length) warnings.push(`Kelas ${k}: ${outliers.length} siswa dengan NIS angkatan lain — tahun pelajaran mengikuti rombelnya (masuk ${tpOf(entry)}): ${outliers.slice(0, 5).join(', ')}${outliers.length > 5 ? ', …' : ''}.`);
+      if (!best) warnings.push(`Kelas ${k}: tahun masuk tidak bisa dibaca dari NIS — diisi ${tpOf(entry)}, periksa sebelum menyimpan.`);
+      return { level: k, entry, count: c.count, rombel: Object.keys(c.rombel).sort(), outliers };
+    });
+    const res = { source: 'LEGER', students: order.map((n) => students[n]), grades, warnings, info: { sheets, cohorts: cohortList }, sksFromKurikulum: true };
+    applyLegerYears(res, {});
+    return res;
+  }
+
+  /** Isi Tahun_Pelajaran & Masa_Studi dari tahun masuk per tingkat: { XII: 2024, XI: 2025 }. */
+  function applyLegerYears(res, entries) {
+    const entryOf = {};
+    res.info.cohorts.forEach((c) => {
+      const y = Number(entries && entries[c.level]);
+      if (y >= 2000 && y <= 2100) c.entry = y;
+      entryOf[c.level] = c.entry;
+    });
+    const byNis = {};
+    res.students.forEach((s) => {
+      const e = entryOf[s._level];
+      byNis[s.NIS] = e;
+      s.Masa_Studi = e ? tpOf(e) + ' – ' + tpOf(e + 2) : '';
+    });
+    res.grades.forEach((g) => { const e = byNis[g.NIS]; g.Tahun_Pelajaran = e ? tpOf(e + Math.floor((Number(g.Semester) - 1) / 2)) : ''; });
+    return res;
   }
 
   /** Tabel HTML (file .xls hasil ekspor web) → array baris; colspan diratakan. */
@@ -501,7 +798,8 @@ const ExcelParser = (function () {
 
   function detect(wb) {
     if (isKurikulum(wb)) return 'KURIKULUM';
-    if (wb.SheetNames.some((n) => isEkspor(rowsOf(wb.Sheets[n])))) return 'EKSPOR';
+    if (wb.SheetNames.some((n) => isLeger(rowsOf(wb.Sheets[n]), n))) return 'LEGER';
+    if (isEkspor(eksporRows(wb))) return 'EKSPOR';
     const names = wb.SheetNames.map((n) => n.trim().toLowerCase());
     if (names.some((n) => /^(data[_ ]?)?siswa$/.test(n)) && names.some((n) => /^(data[_ ]?)?nilai$/.test(n))) return 'MASSAL';
     if (wb.SheetNames.some((n) => findSemesterBlocks(rowsOf(wb.Sheets[n])))) return 'KALKULATOR';
@@ -520,17 +818,18 @@ const ExcelParser = (function () {
 
   function parse(wb, fileName) {
     const type = detect(wb);
-    if (!type) throw new Error('Format file tidak dikenali. Gunakan Kalkulator Transkrip (SEM 1-2 … + REKAP), Format Massal (SISWA + NILAI), Ekspor Transkrip (.xls: Student · Semester I … · Subject name · Credits), atau Struktur Kurikulum (KELAS X/XI/XII).');
+    if (!type) throw new Error('Format file tidak dikenali. Gunakan Leger Angkatan (sheet "XI 1 S1": NO | NIS | NISN | NAMA | PAI | PKN …), Ekspor Transkrip (.xls/.xlsx: Student · Semester I … · Subject name · Credits), Kalkulator Transkrip (SEM 1-2 … + REKAP), Format Massal (SISWA + NILAI), atau Struktur Kurikulum (KELAS X/XI/XII).');
     if (type === 'KURIKULUM') { const k = parseKurikulum(wb, fileName); k.fileName = fileName || ''; return k; }
     const res = type === 'MASSAL' ? parseMassal(wb)
-      : type === 'EKSPOR' ? parseEkspor(rowsOf(wb.Sheets[wb.SheetNames.find((n) => isEkspor(rowsOf(wb.Sheets[n])))]))
+      : type === 'LEGER' ? parseLeger(wb)
+      : type === 'EKSPOR' ? parseEkspor(eksporRows(wb))
         : parseKalkulator(wb);
     res.fileName = fileName || '';
     res.summary = summarize(res);
     return res;
   }
 
-  return { parse, detect, splitMapel, findSemesterBlocks, findIdentity, summarize, parseKurikulum, parseEkspor, rowsFromHtml, workbookFromHtml };
+  return { parse, detect, splitMapel, findSemesterBlocks, findIdentity, summarize, parseKurikulum, parseEkspor, applyYearFix, parseLeger, applyLegerYears, entryYearFromNis, rowsFromHtml, workbookFromHtml };
 })();
 // === PARSER END ===
 
@@ -856,12 +1155,6 @@ document.addEventListener('DOMContentLoaded', () => {
   bindEvents();
   bindLogin();
   renderStudentForm();
-  // Dibuka dari menu Google Sheets "Buka website & langsung masuk": #kode=…
-  const fromHash = /(?:^#|&)kode=([^&]+)/.exec(location.hash || '');
-  if (fromHash) {
-    API.setToken(decodeURIComponent(fromHash[1]), true);
-    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { location.hash = ''; }
-  }
   if (API.token) loadApp(); else showLogin();
 });
 
@@ -880,8 +1173,6 @@ function showLogin(msg) {
   $('loginErr').textContent = msg || '';
   $('loginErr').classList.toggle('hidden', !msg);
   $('loginServer').textContent = API.url ? API.url.replace(/^https:\/\//, '').replace(/\/macros\/s\/(.{6}).*(.{6})\/exec$/, '/macros/s/$1…$2/exec') : '(GAS_URL belum diisi di config.js)';
-  $('loginPing').href = API.url ? API.url + '?action=ping' : '#';
-  $('loginUrl').value = API.url;
   $('btnLogout').classList.add('hidden');
   openModal('loginModal');
   setTimeout(() => $('loginToken').focus(), 50);
@@ -909,18 +1200,6 @@ function bindLogin() {
     } finally {
       btn.disabled = false; btn.textContent = 'Masuk';
     }
-  });
-  $('loginUrlSave').addEventListener('click', () => {
-    const u = $('loginUrl').value.trim();
-    if (u && !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)) {
-      $('loginErr').textContent = 'URL harus berbentuk https://script.google.com/macros/s/…/exec (bukan /dev).';
-      $('loginErr').classList.remove('hidden'); return;
-    }
-    const def = String((window.APP_CONFIG && window.APP_CONFIG.GAS_URL) || '').trim();
-    API.setUrl(u && u !== def ? u : '');
-    $('loginErr').classList.add('hidden');
-    showLogin();
-    toast(u && u !== def ? 'URL server disimpan di browser ini.' : 'Memakai URL dari config.js.', 'ok');
   });
   $('loginShow').addEventListener('click', () => {
     const i = $('loginToken'); i.type = i.type === 'password' ? 'text' : 'password';
@@ -1059,7 +1338,7 @@ async function refreshAll() {
  * ------------------------------------------------------------------------- */
 const SOURCE_LABEL = {
   KALKULATOR: 'Excel · Kalkulator Transkrip', MASSAL: 'Excel · Format Massal',
-  KURIKULUM: 'Excel · Struktur Kurikulum', EKSPOR: 'Excel · Ekspor Transkrip', 'DOCX-GPA': 'DOCX · Academic Transcript (GPA)', 'DOCX-RAPOR': 'DOCX · Transkrip Nilai Rapor', 'DOCX-3BAHASA': 'DOCX · Transkrip 3 Bahasa',
+  KURIKULUM: 'Excel · Struktur Kurikulum', EKSPOR: 'Excel · Ekspor Transkrip', LEGER: 'Excel · Leger Angkatan', 'DOCX-GPA': 'DOCX · Academic Transcript (GPA)', 'DOCX-RAPOR': 'DOCX · Transkrip Nilai Rapor', 'DOCX-3BAHASA': 'DOCX · Transkrip 3 Bahasa',
   'DOCX-SUSUNAN': 'DOCX · Rapor (susunan mapel)', TEMPLATE: 'DOCX · Template dokumen'
 };
 
@@ -1161,6 +1440,17 @@ function matchMissingNis(res) {
     if (hits.length !== 1) hits = state.students.filter((x) => normPersonName(x.Nama_Siswa) === nm);
     if (hits.length === 1) { assignNis(res, s, hits[0].NIS, hits[0].NISN); res.nisMatched = true; }
   });
+  checkEntryYear(res);
+}
+
+/** Ekspor Transkrip: tahun Grade 10 di file vs angkatan menurut NIS (2425… = masuk 2024/2025). */
+function checkEntryYear(res) {
+  if (!res || res.source !== 'EKSPOR' || !res.info || !res.info.entryYear || !res.students[0] || !res.students[0].NIS) return;
+  const y = ExcelParser.entryYearFromNis(res.students[0].NIS);
+  res.warnings = (res.warnings || []).filter((w) => !/^Angkatan menurut NIS/.test(w));
+  const fx = res.info.yearFix && res.info.yearFix.grade === 10 ? Number(res.info.yearFix.to.slice(0, 4)) : null;
+  if (y && y !== res.info.entryYear && y !== fx) res.warnings.unshift(`Angkatan menurut NIS ${res.students[0].NIS} = masuk ${y}/${y + 1}, tetapi di file Grade 10 = ${res.info.entryYear}/${res.info.entryYear + 1}. Periksa tahun pelajaran di file sebelum menyimpan.`);
+  else if (y && fx && y === fx) res.warnings = res.warnings.map((w) => /^Tahun pelajaran tidak berurutan/.test(w) && w.indexOf('NIS ') < 0 ? w + ` NIS ${res.students[0].NIS} juga menunjukkan masuk ${y}/${y + 1}.` : w);
 }
 
 function assignNis(res, student, nis, nisn) {
@@ -1169,6 +1459,90 @@ function assignNis(res, student, nis, nisn) {
   res.grades.forEach((g) => { if (!g.NIS) g.NIS = student.NIS; });
   res.warnings = (res.warnings || []).filter((w) => !/^NIS tidak ada di file/.test(w));
   res.summary = ExcelParser.summarize(res);
+  checkEntryYear(res);
+}
+
+/* ---- Leger Angkatan ------------------------------------------------------- */
+function renderParsedLeger(p) {
+  const inf = p.info;
+  const known = new Set(state.students.map((x) => String(x.NIS)));
+  const baru = p.students.filter((s) => !known.has(String(s.NIS))).length;
+  const bySheet = {};
+  inf.sheets.forEach((x) => { (bySheet[x.rombel] = bySheet[x.rombel] || []).push(x); });
+  const cohortHtml = inf.cohorts.map((c) => `
+    <div class="flex items-center gap-2 py-1">
+      <div class="flex-1"><b>Kelas ${esc(c.level)}</b> · ${c.count} siswa · ${c.rombel.map(esc).join(', ')}</div>
+      <label class="text-xs text-slate-500" for="legerEntry_${esc(c.level)}">Masuk Kelas X</label>
+      <select id="legerEntry_${esc(c.level)}" class="input input-sm w-32" data-leger-entry="${esc(c.level)}">
+        ${[-2, -1, 0, 1, 2].map((d) => c.entry + d).map((y) => `<option value="${y}" ${y === c.entry ? 'selected' : ''}>${y}/${y + 1}</option>`).join('')}
+      </select>
+    </div>`).join('');
+  const semTag = (x) => `<span class="sem-dot ${x.grades ? 'sem-on' : 'sem-off'}" title="${esc(x.sheet)}: ${x.students} siswa · ${x.grades} nilai${x.empty.length ? ' · ' + x.empty.length + ' tanpa nilai' : ''}">${x.sem}</span>`;
+  $('parseSummary').innerHTML = `
+    <div class="text-slate-600 mb-1"><b>${p.students.length}</b> siswa (${baru} baru, ${p.students.length - baru} sudah ada) · <b>${p.grades.length.toLocaleString('id-ID')}</b> nilai dari ${inf.sheets.length} sheet</div>
+    <div class="p-2 rounded-lg bg-slate-50 border border-slate-200 mb-2">
+      <div class="font-semibold text-slate-700 mb-0.5">Tahun pelajaran per angkatan</div>
+      ${cohortHtml}
+      <div class="text-[11px] text-slate-500">Dibaca dari NIS (mis. 2425… = masuk 2024/2025). Semester 1–2 = tahun masuk, 3–4 = tahun berikutnya, 5–6 = tahun ketiga.</div>
+    </div>
+    <div class="grid grid-cols-2 gap-x-3 mb-2">${Object.keys(bySheet).map((r) => `<div class="flex items-center justify-between py-0.5 border-b border-slate-100"><span>${esc(r)}</span><span class="flex gap-0.5">${bySheet[r].sort((a, b) => a.sem - b.sem).map(semTag).join('')}</span></div>`).join('')}</div>
+    <div class="p-2 rounded-lg bg-blue-50 border border-blue-200 mb-1 text-blue-900">
+      <div class="font-semibold mb-0.5">Cara menyimpan</div>
+      <label class="flex items-start gap-2 py-0.5"><input type="radio" name="legerMode" value="TIMPA" checked class="mt-0.5"><span><b>Timpa semester yang ada di leger</b> — nilai GPA semester itu diganti dengan isi leger.</span></label>
+      <label class="flex items-start gap-2 py-0.5"><input type="radio" name="legerMode" value="LENGKAPI" class="mt-0.5"><span><b>Hanya lengkapi</b> — semester yang sudah punya nilai (mis. dari ekspor transkrip resmi) tidak diubah.</span></label>
+      <div class="text-[11px] mt-1">SKS diisi otomatis dari database Kurikulum (kolom SKS) sesuai kelas &amp; paket peminatan tiap siswa. Data siswa yang sudah ada tidak ditimpa — hanya kolom kosong yang diisi.</div>
+    </div>`;
+  const w = p.warnings || [];
+  $('parseWarnings').classList.toggle('hidden', !w.length);
+  $('parseWarnings').innerHTML = w.length ? `<b>${w.length} catatan — periksa sebelum menyimpan:</b><ul class="list-disc pl-4 mt-1">${w.slice(0, 80).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${w.length > 80 ? `<div>… dan ${w.length - 80} lainnya</div>` : ''}` : '';
+  $('parseResult').classList.remove('hidden');
+}
+
+/** Simpan leger per potongan (±1.500 nilai, utuh per siswa) agar tidak melewati batas waktu Apps Script. */
+async function saveLeger(p) {
+  const entries = {};
+  document.querySelectorAll('[data-leger-entry]').forEach((el) => { entries[el.dataset.legerEntry] = Number(el.value); });
+  ExcelParser.applyLegerYears(p, entries);
+  const modeEl = document.querySelector('input[name="legerMode"]:checked');
+  const mode = modeEl ? modeEl.value : 'TIMPA';
+  const byNis = {};
+  p.grades.forEach((g) => { const { _sheet, ...x } = g; (byNis[g.NIS] = byNis[g.NIS] || []).push(x); });
+  const chunks = [];
+  let cur = { students: [], grades: [] };
+  p.students.forEach((s) => {
+    const g = byNis[s.NIS] || [];
+    if (cur.students.length && cur.grades.length + g.length > 1500) { chunks.push(cur); cur = { students: [], grades: [] }; }
+    const { _level, _rombel, ...st } = s;
+    cur.students.push(st); cur.grades.push(...g);
+  });
+  if (cur.students.length) chunks.push(cur);
+  const tot = { ins: 0, upd: 0, saved: 0, skipped: 0, sks: 0, warnings: [], newSubjects: new Set() };
+  let last = null;
+  try {
+    for (let i = 0; i < chunks.length; i++) {
+      const c = chunks[i];
+      const res = await withLoading(`Menyimpan leger… bagian ${i + 1} dari ${chunks.length}`,
+        () => call('apiImport', { source: 'LEGER', fileName: p.fileName, students: c.students, grades: c.grades, sksFromKurikulum: true, fillBlankOnly: true, mode }),
+        `${c.students.length} siswa · ${c.grades.length} nilai`);
+      tot.ins += res.studentsInserted; tot.upd += res.studentsUpdated; tot.saved += res.gradesSaved;
+      tot.skipped += res.semestersSkipped || 0; tot.sks += res.sksFilled || 0;
+      tot.warnings.push(...res.warnings); (res.newSubjects || []).forEach((x) => tot.newSubjects.add(x));
+      last = res;
+    }
+  } catch (e) {
+    toast(`Penyimpanan berhenti: ${errMsg(e)}\nBagian yang sudah tersimpan tetap aman — unggah ulang leger untuk melanjutkan.`, 'err', 15000);
+    if (last) { state.subjects = last.subjects || state.subjects; setStudents(last.students); renderStudents(); }
+    return;
+  }
+  state.subjects = last.subjects || state.subjects;
+  setStudents(last.students);
+  renderStudents();
+  clearParsed();
+  let msg = `Leger tersimpan: ${tot.ins} siswa baru, ${tot.upd} diperbarui, ${tot.saved.toLocaleString('id-ID')} nilai (SKS dari kurikulum: ${tot.sks.toLocaleString('id-ID')}).`;
+  if (tot.skipped) msg += `\n${tot.skipped} semester dilewati karena sudah ada nilainya.`;
+  if (tot.newSubjects.size) msg += `\nMapel baru: ${[...tot.newSubjects].join(', ')} — lengkapi nama EN/AR di menu Mata Pelajaran.`;
+  toast(msg, 'ok', 10000);
+  if (tot.warnings.length) toast(`${tot.warnings.length} catatan, contoh: ${tot.warnings[0]}`, 'warn', 12000);
 }
 
 function renderParsed() {
@@ -1179,13 +1553,21 @@ function renderParsed() {
   if (p.source === 'KURIKULUM') return renderParsedKurikulum(p);
   if (p.source === 'TEMPLATE') return renderParsedTemplate(p);
   if (p.source === 'DOCX-SUSUNAN') return renderParsedSusunan(p);
+  if (p.source === 'LEGER') return renderParsedLeger(p);
   const st = p.students[0] || {};
   const extra = p.source.indexOf('DOCX') === 0
     ? `<div class="text-slate-500 mb-1">${['Nomor_Transkrip', 'Nomor_Rapor', 'Tempat_Lahir', 'Tanggal_Lahir', 'Nama_Ortu'].filter((k) => st[k]).map((k) => `${k.replace(/_/g, ' ')}: <b>${esc(st[k])}</b>`).join(' · ')}</div>` : '';
   const inf = p.info || {};
   const infoLine = p.source === 'EKSPOR'
-    ? `<div class="text-slate-500 mb-1">${[inf.kelas && 'Kelas <b>' + esc(inf.kelas) + '</b>', inf.stream && esc(inf.stream), inf.ipk != null && 'IPK di file <b>' + esc(inf.ipk) + '</b>', inf.sks != null && inf.sks + ' SKS'].filter(Boolean).join(' · ')}
-       <div class="text-[11px] mt-0.5">Urutan &amp; kelompok mapel mengikuti file. Kolom Grade/Grade point/Score dihitung ulang dari nilai dengan skala di sheet Skala.</div></div>` : '';
+    ? `<div class="text-slate-500 mb-1">${[inf.kelas && 'Kelas <b>' + esc(inf.kelas) + '</b>', inf.stream && esc(inf.stream), inf.ipk != null && 'IPK di file <b>' + esc(inf.ipk) + '</b>', inf.sks != null && inf.sks + ' SKS', inf.mutu != null && 'mutu ' + esc(inf.mutu)].filter(Boolean).join(' · ')}
+       ${inf.check && inf.check.ipk != null ? `<div class="mt-0.5">Hitung ulang dari nilai: IPK <b>${esc(inf.check.ipk)}</b> · ${inf.check.sks} SKS · mutu ${esc(inf.check.mutu)} ${inf.ipk == null || (Math.abs(inf.ipk - inf.check.ipk) < 0.005 && inf.sks === inf.check.sks) ? '<span class="text-emerald-700 font-semibold">✓ cocok dengan file</span>' : '<span class="text-red-700 font-semibold">✗ berbeda dengan file — lihat catatan</span>'}</div>` : ''}
+       <div class="text-[11px] mt-0.5">Urutan &amp; kelompok mapel mengikuti struktur kurikulum. Grade/Grade point/Score dihitung ulang dari nilai dengan skala di sheet Skala.</div></div>` : '';
+  const yf = p.source === 'EKSPOR' && p.info && p.info.yearFix;
+  const fixBox = yf ? `
+    <label class="my-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 flex items-start gap-2 text-amber-900">
+      <input type="checkbox" id="importYearFix" checked class="mt-0.5">
+      <span><b>Perbaiki tahun pelajaran Grade ${yf.grade}:</b> ${esc(yf.from)} → <b>${esc(yf.to)}</b> (Semester ${yf.sems.join('–')}), agar berurutan dengan tahun kelas lainnya. Hilangkan centang bila tahun di file memang benar.</span>
+    </label>` : '';
   const needNis = p.students.length === 1 && !p.students[0].NIS;
   const nisBox = needNis ? `
     <div class="my-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200">
@@ -1197,7 +1579,7 @@ function renderParsed() {
       <datalist id="importNisList">${state.students.map((x) => `<option value="${esc(x.NIS)}">${esc(x.Nama_Siswa)}</option>`).join('')}</datalist>
       <div class="text-[11px] text-amber-800 mt-1">Pilih dari daftar bila siswa sudah ada (data nilai semester yang sama akan diganti), atau ketik NIS baru.</div>
     </div>` : (p.nisMatched ? `<div class="text-[11px] text-emerald-700 mb-1">✓ NIS dicocokkan otomatis dengan siswa yang sudah ada (berdasarkan nama).</div>` : '');
-  $('parseSummary').innerHTML = infoLine + nisBox +
+  $('parseSummary').innerHTML = infoLine + fixBox + nisBox +
     `<div class="text-slate-500 mb-1">${p.summary.length} siswa · ${p.grades.length} nilai terbaca${p.grades.some((g) => g.Kategori === 'RAPOR') ? ' · <b class="text-blue-700">disimpan sebagai nilai rapor</b>' : ''}</div>` + extra +
     p.summary.map((s) => `
       <div class="flex items-center gap-2 py-1 border-b border-slate-100 last:border-0">
@@ -1358,9 +1740,13 @@ function renderKur() {
   document.querySelectorAll('#kurTabs .tab').forEach((b) => b.classList.toggle('active', b.dataset.kelas === kelas));
   const subjOpts = (sel) => `<option value="">(dari nama)</option>` + k.subjects.map((s) => `<option value="${esc(s.kode)}" ${s.kode === sel ? 'selected' : ''}>${esc(s.kode)} — ${esc(s.nama)}</option>`).join('');
   const jpSum = (rows) => rows.filter((r) => r.Tampil !== 'TIDAK').reduce((a, r) => a + (Number(String(r.JP).replace(',', '.')) || 0), 0);
+  // SKS kosong = pola transkrip resmi: Kelas X = JP; Kelas XI–XII: Peminatan 5, lainnya 2
+  const sksDef = (r) => (r.Kelas === 'X' ? (Number(String(r.JP).replace(',', '.')) || 0) : kurGroupOf(r) === 'P' ? 5 : 2);
+  const sksOf = (r) => { const v = String(r.SKS == null ? '' : r.SKS).replace(',', '.').trim(); return v === '' ? sksDef(r) : (Number(v) || 0); };
+  const sksSum = (rows) => rows.filter((r) => r.Tampil !== 'TIDAK').reduce((a, r) => a + sksOf(r), 0);
   const table = (rows, g, pem) => `
     <table class="data mb-1">
-      <thead><tr><th class="w-10">No</th><th>Mata Pelajaran (struktur)</th><th>Nama di transkrip</th><th class="w-56">Kode</th><th class="w-16">JP</th><th class="w-14">Cetak</th><th class="w-24"></th></tr></thead>
+      <thead><tr><th class="w-10">No</th><th>Mata Pelajaran (struktur)</th><th>Nama di transkrip</th><th class="w-56">Kode</th><th class="w-16">JP</th><th class="w-16" title="Kredit di transkrip GPA (kosong = pola bawaan: Kelas X = JP; XI–XII Peminatan 5, lainnya 2)">SKS</th><th class="w-14">Cetak</th><th class="w-24"></th></tr></thead>
       <tbody>${rows.map((r, i) => `
         <tr data-id="${r._id}" class="${r.Tampil === 'TIDAK' ? 'opacity-50' : ''}">
           <td class="text-slate-400">${i + 1}</td>
@@ -1368,12 +1754,13 @@ function renderKur() {
           <td><input class="input input-sm" data-f="Nama_Transkrip" value="${esc(r.Nama_Transkrip)}" placeholder="otomatis"></td>
           <td><select class="input input-sm" data-f="Kode_Mapel">${subjOpts(r.Kode_Mapel)}</select></td>
           <td><input class="input input-sm text-right" data-f="JP" value="${esc(r.JP)}" inputmode="decimal"></td>
+          <td><input class="input input-sm text-right" data-f="SKS" value="${esc(r.SKS == null ? '' : r.SKS)}" inputmode="decimal" placeholder="${esc(sksDef(r))}"></td>
           <td class="text-center"><input type="checkbox" data-f="Tampil" ${r.Tampil !== 'TIDAK' ? 'checked' : ''}></td>
           <td class="whitespace-nowrap"><button class="btn btn-ghost btn-sm" data-act="up" type="button" title="Naik">↑</button><button class="btn btn-ghost btn-sm" data-act="down" type="button" title="Turun">↓</button><button class="btn btn-ghost btn-sm text-red-600" data-act="del" type="button" title="Hapus">✕</button></td>
         </tr>`).join('')}
       </tbody>
       <tfoot><tr><td colspan="4"><button class="btn btn-ghost btn-sm" data-add="${g}" data-pem="${esc(pem || '')}" type="button">+ Tambah mapel</button></td>
-        <td class="text-right font-bold">${jpSum(rows)}</td><td colspan="2" class="text-xs text-slate-500">Jumlah JP</td></tr></tfoot>
+        <td class="text-right font-bold">${jpSum(rows)}</td><td class="text-right font-bold">${sksSum(rows)}</td><td colspan="2" class="text-xs text-slate-500">Jumlah JP · SKS</td></tr></tfoot>
     </table>`;
   let html = '';
   const umum = kurSection(kelas, 'U'), khas = kurSection(kelas, 'K');
@@ -1388,9 +1775,10 @@ function renderKur() {
   });
   html += `<h4 class="font-bold text-brand-800 mt-4 mb-1">Kelompok Kekhasan SMAIT</h4>` + table(khas, 'K');
   $('kurBody').innerHTML = html;
-  const base = jpSum(umum) + jpSum(khas);
-  $('kurTotal').innerHTML = `Jumlah JP Kelas ${kelas}: ` + (pems.length
-    ? pems.map((p) => `${esc(p)} <b>${base + jpSum(kurSection(kelas, 'P', p))}</b>`).join(' · ') : `<b>${base}</b>`);
+  const base = jpSum(umum) + jpSum(khas), baseS = sksSum(umum) + sksSum(khas);
+  $('kurTotal').innerHTML = `Jumlah JP / SKS Kelas ${kelas}: ` + (pems.length
+    ? pems.map((p) => `${esc(p)} <b>${base + jpSum(kurSection(kelas, 'P', p))}</b> / <b>${baseS + sksSum(kurSection(kelas, 'P', p))}</b>`).join(' · ') : `<b>${base}</b> / <b>${baseS}</b>`)
+    + `<div class="text-[11px] text-slate-500 font-normal">SKS = kredit transkrip GPA (kosong = pola bawaan: Kelas X = JP; XI–XII Peminatan 5, lainnya 2). Mapel kekhasan yang tidak diambil siswa tidak ikut terhitung di transkripnya.</div>`;
   $('kurDirty').textContent = k.dirty ? (k.bawaan ? 'Database bawaan (struktur kurikulum fix) — klik Simpan untuk memasangnya.' : 'Ada perubahan yang belum disimpan.') : '';
 }
 
@@ -1422,7 +1810,7 @@ function bindKurikulum() {
       const s = state.kur.subjects.find((x) => x.kode === t.value);
       if (s && !r.Nama_Mapel) r.Nama_Mapel = s.nama;
       kurMark(); renderKur();
-    } else if (t.dataset.f === 'JP') renderKur();
+    } else if (t.dataset.f === 'JP' || t.dataset.f === 'SKS') renderKur();
   });
   $('kurBody').addEventListener('click', (e) => {
     const k = state.kur, kelas = k.tab;
@@ -1431,13 +1819,13 @@ function bindKurikulum() {
       const g = add.dataset.add, pem = add.dataset.pem;
       const sec = kurSection(kelas, g, pem);
       k.rows.push({ _id: ++kurSeq, Kelas: kelas, Peminatan: g === 'P' ? pem : '', Kelompok: KUR_GROUPS.find((x) => x[1] === g)[0],
-        Urutan: (sec.length ? Number(sec[sec.length - 1].Urutan) || 0 : 0) + 1, Nama_Mapel: '', Nama_Transkrip: '', Kode_Mapel: '', JP: '', Tampil: 'YA' });
+        Urutan: (sec.length ? Number(sec[sec.length - 1].Urutan) || 0 : 0) + 1, Nama_Mapel: '', Nama_Transkrip: '', Kode_Mapel: '', JP: '', SKS: '', Tampil: 'YA' });
       kurMark(); renderKur(); return;
     }
     if (e.target.closest('[data-addpem]')) {
       let n = 1, name = 'Peminatan Baru';
       while (k.rows.some((r) => r.Kelas === kelas && r.Peminatan === name)) name = 'Peminatan Baru ' + (++n);
-      k.rows.push({ _id: ++kurSeq, Kelas: kelas, Peminatan: name, Kelompok: 'Kelompok Peminatan', Urutan: 1, Nama_Mapel: '', Nama_Transkrip: '', Kode_Mapel: '', JP: '', Tampil: 'YA' });
+      k.rows.push({ _id: ++kurSeq, Kelas: kelas, Peminatan: name, Kelompok: 'Kelompok Peminatan', Urutan: 1, Nama_Mapel: '', Nama_Transkrip: '', Kode_Mapel: '', JP: '', SKS: '', Tampil: 'YA' });
       kurMark(); renderKur(); return;
     }
     const btn = e.target.closest('[data-act]');
@@ -1479,7 +1867,7 @@ async function saveKurikulumDb() {
     state.kur.dirty = false; renderKur();
     state.jurusan = res.jurusan; state.kurikulum = res.kurikulum;
     renderJurusanSelect(); if (state.lastStatus) renderStatus(state.lastStatus);
-    toast(`Kurikulum ${res.nama} disimpan dan aktif. Transkrip berikutnya memakai urutan, nama, dan JP ini.` +
+    toast(`Kurikulum ${res.nama} disimpan dan aktif. Transkrip berikutnya memakai urutan, nama, JP, dan SKS ini.` +
       (res.newSubjects && res.newSubjects.length ? `\nMapel baru: ${res.newSubjects.join(', ')} — lengkapi nama EN/AR di menu Mata Pelajaran.` : ''), 'ok', 9000);
   } catch (e) { toast(errMsg(e), 'err', 15000); }
 }
@@ -1540,6 +1928,7 @@ async function saveImport() {
   if (p.source === 'KURIKULUM') return saveKurikulum(p);
   if (p.source === 'TEMPLATE') return saveTemplateUpload(p);
   if (p.source === 'DOCX-SUSUNAN') return saveSusunan(p);
+  if (p.source === 'LEGER') return saveLeger(p);
   const missing = p.students.filter((s) => !s.NIS);
   if (missing.length) {
     const nis = $('importNis') ? $('importNis').value.trim() : '';
@@ -1549,7 +1938,9 @@ async function saveImport() {
       !(await confirmBox('NIS sudah dipakai', `NIS ${nis} terdaftar atas nama ${exist.Nama_Siswa}.\nData siswa itu akan diperbarui dengan nama ${missing[0].Nama_Siswa} dan nilainya. Lanjutkan?`))) return;
     assignNis(p, missing[0], nis, $('importNisn') ? $('importNisn').value.trim() : '');
   }
+  if (p.source === 'EKSPOR' && p.info && p.info.yearFix && !p.info.yearFixApplied && $('importYearFix') && $('importYearFix').checked) ExcelParser.applyYearFix(p);
   const payload = { source: p.source, fileName: p.fileName, students: p.students, grades: p.grades };
+  if (p.scale && p.scale.length) payload.fileScale = p.scale;
   try {
     const res = await withLoading('Menyimpan ke Google Sheets…', () => call('apiImport', payload), `${p.students.length} siswa · ${p.grades.length} nilai`);
     state.subjects = res.subjects || state.subjects;
